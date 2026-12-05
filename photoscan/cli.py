@@ -10,7 +10,7 @@ from pathlib import Path
 from .archive import Archive, default_archive_dir, read_image, write_image
 from . import enhance as enh
 from .pipeline import (Side, detect_backs, detect_side, enhance_archive, plan_pairs,
-                       preview_images, refine_fronts, save_batch)
+                       preview_images, redo_batch, refine_fronts, save_batch)
 
 STEPS = ("glare", "dust", "denoise", "color", "contrast", "sharpen", "rotate")
 
@@ -242,6 +242,24 @@ def cmd_enhance(args) -> int:
     return 0
 
 
+def cmd_redo(args) -> int:
+    """Cut saved batches out again from their original scans, same numbers."""
+    archive = Archive(args.archive)
+    rc = 0
+    for n in args.batches:
+        try:
+            rows = redo_batch(archive, int(n), args.sensitivity, args.min_size_cm / 2.54,
+                              args.format, _enhance_options(args))
+        except (OSError, ValueError, KeyError) as e:
+            print(f"Batch {n}: {e}")
+            rc = 1
+            continue
+        sizes = ", ".join(f"{r['id']} {r.get('width_cm', '?')}x{r.get('height_cm', '?')} cm"
+                          for r in rows)
+        print(f"Batch {n} redone: {sizes}")
+    return rc
+
+
 def cmd_devices(args) -> int:
     from .wia import list_scanners
 
@@ -317,6 +335,11 @@ def build_parser() -> argparse.ArgumentParser:
     enhance_opts(e)
     e.set_defaults(func=cmd_enhance)
 
+    rd = sub.add_parser("redo", help="cut saved batches out again from their original scans")
+    rd.add_argument("batches", nargs="+", help="batch numbers (see raw\\batch_NNNN)")
+    common(rd)
+    rd.set_defaults(func=cmd_redo)
+
     d = sub.add_parser("devices", help="list scanners")
     d.set_defaults(func=cmd_devices)
     i = sub.add_parser("info", help="show scanner properties (troubleshooting)")
@@ -328,7 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not any(a in ("scan", "process", "enhance", "devices", "info", "-h", "--help") for a in argv):
+    if not any(a in ("scan", "process", "enhance", "redo", "devices", "info", "-h", "--help") for a in argv):
         i = 0  # put "scan" after the global --archive option, if given
         while i < len(argv) and argv[i].startswith("--archive"):
             i += 1 if "=" in argv[i] else 2

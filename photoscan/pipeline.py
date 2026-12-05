@@ -111,23 +111,33 @@ def save_batch(
     source: str = "scanner",
     log=print,
     enhance: "enh.Options | None" = None,
+    redo: dict | None = None,
 ) -> list[dict]:
-    batch_no = archive.next_batch
+    """Save a batch. With `redo` (the batch's old batch.json) the batch keeps
+    its number, photo numbers and date, and its original scans aren't rewritten."""
+    if redo is None:
+        batch_no = archive.next_batch
+        first_id = archive.next_photo
+        now = datetime.now().isoformat(timespec="seconds")
+    else:
+        batch_no = int(redo["batch"])
+        first_id = int(redo["photos"][0]["id"])
+        now = redo["scanned_at"]
     bdir = archive.batch_dir(batch_no)
     bdir.mkdir(parents=True, exist_ok=True)
-    now = datetime.now().isoformat(timespec="seconds")
 
-    log(f"  saving original scans to {bdir}")
-    write_image(bdir / "front.png", front.img)
-    if back is not None:
-        write_image(bdir / "back.png", back.img)
-    fp, bp = preview_images(front, back, pairs, archive.next_photo)
+    if redo is None:
+        log(f"  saving original scans to {bdir}")
+        write_image(bdir / "front.png", front.img)
+        if back is not None:
+            write_image(bdir / "back.png", back.img)
+    fp, bp = preview_images(front, back, pairs, first_id)
     write_image(bdir / "front_preview.jpg", fp, quality=85)
     if bp is not None:
         write_image(bdir / "back_preview.jpg", bp, quality=85)
 
     rows, photos_meta = [], []
-    pid = archive.next_photo
+    pid = first_id
     for fi, bi, cost in pairs:
         name = f"{pid:04d}"
         row = {"id": name, "batch": batch_no,
@@ -190,9 +200,44 @@ def save_batch(
     }
     (bdir / "batch.json").write_text(json.dumps(info, indent=2, ensure_ascii=False),
                                      encoding="utf-8")
-    archive.append_manifest(rows)
-    archive.commit_batch(batch_no, len(rows))
+    if redo is None:
+        archive.append_manifest(rows)
+        archive.commit_batch(batch_no, len(rows))
+    else:
+        info["redone_at"] = datetime.now().isoformat(timespec="seconds")
+        (bdir / "batch.json").write_text(json.dumps(info, indent=2, ensure_ascii=False),
+                                         encoding="utf-8")
+        archive.update_manifest(rows)
     return rows
+
+
+def redo_batch(archive: Archive, batch_no: int, sensitivity: float = 1.5,
+               min_size_in: float = 0.8, photo_ext: str = ".jpg",
+               enhance: "enh.Options | None" = None, log=print) -> list[dict]:
+    """Cut a saved batch out again from its original scans (e.g. after a
+    better detection), keeping the same photo numbers."""
+    bdir = archive.batch_dir(batch_no)
+    old = json.loads((bdir / "batch.json").read_text(encoding="utf-8"))
+    fimg, _ = read_image(bdir / old["front"]["file"])
+    front = detect_side(fimg, old["front"]["dpi"], sensitivity, min_size_in)
+    back = None
+    bed_w, mode = old["bed_width_in"], old["flip_mode"]
+    if old.get("back"):
+        bimg, _ = read_image(bdir / old["back"]["file"])
+        back = detect_backs(front, bimg, old["back"]["dpi"], bed_w, mode, sensitivity, min_size_in)
+        front = refine_fronts(front, back, bed_w, mode, sensitivity, min_size_in)
+    pairs = plan_pairs(front, back, bed_w, mode)
+    if len(pairs) != len(old["photos"]):
+        raise ValueError(f"batch {batch_no} now gives {len(pairs)} photos instead of "
+                         f"{len(old['photos'])}; scan it again instead")
+    for p in old["photos"]:  # remove the old cut-outs (names may change, e.g. a lost back)
+        for side in ("front", "back"):
+            if side in p:
+                for folder in (archive.photos, archive.enhanced):
+                    (folder / p[side]["file"]).unlink(missing_ok=True)
+    return save_batch(archive, front, back, pairs, bed_w, mode, photo_ext=photo_ext,
+                      source=old.get("source", "scanner"), log=log, enhance=enhance,
+                      redo=old)
 
 
 def enhance_one(archive: Archive, name: str, img: np.ndarray, dpi: float, side: str,

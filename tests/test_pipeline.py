@@ -204,3 +204,28 @@ def test_front_with_faint_border_found_using_backs():
     for fi, bi, _ in plan_pairs(better, back, BED_W, "inplace"):
         f, b = better.regions[fi], back.regions[bi]
         assert abs(sorted((f.width, f.height))[1] - sorted((b.width, b.height))[1]) / dpi < 0.3
+
+
+def test_redo_batch_keeps_numbers_and_notes(tmp_path):
+    from photoscan.enhance import Options
+    from photoscan.pipeline import redo_batch
+
+    fdpi, bdpi = 100, 75
+    arch = Archive(tmp_path / "archive")
+    for seed in (1, 2):
+        front = detect_side(make_scan(fdpi, (15, 15, 15), seed=seed), fdpi)
+        back = detect_side(make_scan(bdpi, (15, 15, 15), back=True, seed=seed), bdpi)
+        save_batch(arch, front, back, plan_pairs(front, back, BED_W, "inplace"), BED_W,
+                   "inplace", log=lambda *a: None)
+    # someone types a year into the manifest
+    text = arch.manifest.read_text("utf-8-sig").splitlines()
+    text[6] = text[6].replace(",,", ",1972,", 1) if text[6].endswith(",,") else text[6]
+    arch.manifest.write_text("\n".join(text) + "\n", encoding="utf-8-sig")
+    rows = redo_batch(arch, 2, enhance=Options(rotate=False), log=lambda *a: None)
+    assert [r["id"] for r in rows] == ["0005", "0006", "0007", "0008"]
+    with open(arch.manifest, encoding="utf-8-sig") as f:
+        man = list(csv.DictReader(f))
+    assert [r["id"] for r in man] == [f"{i:04d}" for i in range(1, 9)]
+    assert man[5]["year"] == "1972"
+    assert Archive(tmp_path / "archive").next_photo == 9
+    assert (arch.enhanced / "0005_front.jpg").exists()
