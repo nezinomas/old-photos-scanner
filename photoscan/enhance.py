@@ -1,0 +1,272 @@
+"""Gentle automatic touch-up for cut-out photos.
+
+Only ever writes copies (enhanced/...); the untouched photos and raw scans stay.
+
+Fronts:  dust/spot removal -> light noise reduction -> colour/levels fix
+         (black & white prints get their yellow/green tint removed) ->
+         mild local contrast -> light sharpening -> turn upright by faces.
+Backs:   levels + strong local contrast so faded pencil and ink read better,
+         turned so lines of writing run horizontally.
+"""
+from __future__ import annotations
+
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+YUNET_URL = (
+    "https://github.com/opencv/opencv_zoo/raw/main/models/"
+    "face_detection_yunet/face_detection_yunet_2023mar.onnx"
+)
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+
+
+@dataclass
+class Options:
+    dust: bool = True
+    denoise: bool = True
+    color: bool = True
+    contrast: bool = True
+    sharpen: bool = True
+    rotate: bool = True
+    strength: float = 1.0  # 0.5 = gentler, 1.5 = stronger
+
+
+@dataclass
+class Result:
+    image: np.ndarray
+    steps: list = field(default_factory=list)
+    rotation: int = 0  # degrees clockwise applied
+    monochrome: bool = False
+
+
+def _px(dpi: float, mm: float) -> int:
+    return max(1, int(round(dpi * mm / 25.4)))
+
+
+# ---------------------------------------------------------------- dust ----
+
+def remove_dust(img: np.ndarray, dpi: float, strength: float = 1.0) -> tuple[np.ndarray, int]:
+    """Inpaint small isolated specks (dust, lint, white flecks). Returns (image, count)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    k = _px(dpi, 0.5) | 1  # specks up to ~0.5 mm
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    bright = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
+    dark = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
+    thr = 45 / max(strength, 0.1)
+    mask = ((bright > thr) | (dark > thr)).astype(np.uint8)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    max_area = _px(dpi, 0.5) ** 2
+    keep = np.zeros(n, np.uint8)
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        # Small and compact: real detail (eyes, lettering) tends to be larger or linear.
+        if area <= max_area and max(w, h) <= 2 * k:
+            keep[i] = 255
+    spots = keep[labels]
+    count = int(np.count_nonzero(keep))
+    if count == 0:
+        return img, 0
+    spots = cv2.dilate(spots, np.ones((3, 3), np.uint8))
+    return cv2.inpaint(img, spots, 3, cv2.INPAINT_TELEA), count
+
+
+# ------------------------------------------------------------- colour ----
+
+def is_monochrome(img: np.ndarray) -> bool:
+    small = cv2.resize(img, (256, 256), interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    a, b = lab[..., 1] - 128, lab[..., 2] - 128
+    # Spread of hue around the image's average tint; a tinted greyscale print
+    # has one overall tint but almost no variation in colour.
+    spread = np.hypot(a - np.median(a), b - np.median(b))
+    return float(np.percentile(spread, 95)) < 6.0
+
+
+def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float) -> np.ndarray:
+    lo, hi = np.percentile(ch, (lo_pct, hi_pct))
+    if hi - lo < 10:
+        return ch
+    out = (ch.astype(np.float32) - lo) * (255.0 / (hi - lo))
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]:
+    """Auto levels. Colour prints: per-channel stretch removes faded casts.
+    Black & white prints: converted to neutral grey (removes yellowing)."""
+    mono = is_monochrome(img)
+    if mono:
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        gray = _stretch(gray, 0.3, 99.7)
+        return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), True
+    stretched = cv2.merge([_stretch(c, 0.5, 99.5) for c in cv2.split(img)])
+    w = min(1.0, 0.7 * strength)  # don't go all the way: keeps some period look
+    return cv2.addWeighted(stretched, w, img, 1 - w, 0), False
+
+
+def local_contrast(img: np.ndarray, clip: float) -> np.ndarray:
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8))
+    return cv2.cvtColor(cv2.merge([clahe.apply(l), a, b]), cv2.COLOR_LAB2BGR)
+
+
+def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
+    h = 3.0 * strength  # light: film grain only
+    return cv2.fastNlMeansDenoisingColored(img, None, h, h, 5, 15)
+
+
+def sharpen(img: np.ndarray, dpi: float, amount: float = 0.6) -> np.ndarray:
+    sigma = max(0.8, 1.2 * dpi / 600.0)
+    blur = cv2.GaussianBlur(img, (0, 0), sigma)
+    return cv2.addWeighted(img, 1 + amount, blur, -amount, 0)
+
+
+# ------------------------------------------------------------- rotate ----
+
+def rotate(img: np.ndarray, degrees_cw: int) -> np.ndarray:
+    return {
+        0: lambda x: x,
+        90: lambda x: cv2.rotate(x, cv2.ROTATE_90_CLOCKWISE),
+        180: lambda x: cv2.rotate(x, cv2.ROTATE_180),
+        270: lambda x: cv2.rotate(x, cv2.ROTATE_90_COUNTERCLOCKWISE),
+    }[degrees_cw % 360](img)
+
+
+class FaceDetector:
+    """OpenCV YuNet face detector; the model (~230 KB) is downloaded once."""
+
+    _instance = None
+    _failed = False
+
+    def __init__(self, model: Path):
+        self.det = cv2.FaceDetectorYN.create(str(model), "", (320, 320), 0.8, 0.3, 50)
+
+    @classmethod
+    def get(cls, log=print):
+        if cls._instance is not None or cls._failed:
+            return cls._instance
+        model = MODELS_DIR / "face_detection_yunet_2023mar.onnx"
+        try:
+            if not model.exists() or model.stat().st_size < 100_000:
+                MODELS_DIR.mkdir(parents=True, exist_ok=True)
+                log("  downloading face detection model (one time) ...")
+                tmp = model.with_suffix(".part")
+                urllib.request.urlretrieve(YUNET_URL, tmp)
+                if tmp.stat().st_size < 100_000:
+                    raise IOError("download incomplete")
+                tmp.replace(model)
+            cls._instance = cls(model)
+        except Exception as e:
+            log(f"  note: face detection unavailable ({e}); photos won't be auto-rotated")
+            cls._failed = True
+        return cls._instance
+
+    def faces(self, img: np.ndarray) -> list[float]:
+        """Scores of upright faces found (eyes above mouth)."""
+        h, w = img.shape[:2]
+        s = 800.0 / max(h, w)
+        small = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
+        self.det.setInputSize((small.shape[1], small.shape[0]))
+        _, found = self.det.detect(small)
+        scores = []
+        if found is not None:
+            for f in found:
+                eye_y = (f[5] + f[7]) / 2
+                mouth_y = (f[11] + f[13]) / 2
+                if eye_y < mouth_y:
+                    scores.append(float(f[14]))
+        return scores
+
+
+def upright_by_faces(img: np.ndarray, detector) -> int:
+    """Clockwise rotation (0/90/180/270) that makes faces upright; 0 if unsure."""
+    if detector is None:
+        return 0
+    totals = {}
+    for deg in (0, 90, 180, 270):
+        sc = detector.faces(rotate(img, deg))
+        totals[deg] = (len(sc), sum(sc))
+    best = max(totals, key=lambda d: (totals[d][1], -d))
+    n0, s0 = totals[0]
+    nb, sb = totals[best]
+    if best == 0 or nb == 0:
+        return 0
+    # Only turn when clearly better than as-is.
+    if n0 == 0 or (nb >= n0 + 1 and sb > 1.5 * s0):
+        return best
+    return 0
+
+
+def text_lines_vertical(img: np.ndarray) -> bool:
+    """True if handwriting on a back runs top-to-bottom (photo lies sideways)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    s = 600.0 / max(gray.shape)
+    gray = cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
+                                cv2.THRESH_BINARY_INV, 25, 15)
+    m = max(5, int(0.05 * min(ink.shape)))
+    ink = ink[m:-m, m:-m]  # ignore the photo's edge
+    if ink.mean() < 255 * 0.004:
+        return False  # (almost) nothing written
+    # Smear ink along each direction; written lines join up along their own direction.
+    horiz = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((1, 15), np.uint8))
+    vert = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((15, 1), np.uint8))
+    rows_var = np.var(horiz.mean(axis=1))
+    cols_var = np.var(vert.mean(axis=0))
+    return cols_var > 1.6 * rows_var
+
+
+# --------------------------------------------------------------- main ----
+
+def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detector=None) -> Result:
+    r = Result(img)
+    s = opt.strength
+    if opt.dust:
+        r.image, n = remove_dust(r.image, dpi, s)
+        r.steps.append(f"dust:{n}")
+    if opt.denoise:
+        r.image = denoise(r.image, dpi, s)
+        r.steps.append("denoise")
+    if opt.color:
+        r.image, r.monochrome = fix_color(r.image, s)
+        r.steps.append("bw-neutral" if r.monochrome else "color")
+    if opt.contrast:
+        r.image = local_contrast(r.image, 1.2 + 0.6 * s)
+        r.steps.append("contrast")
+    if opt.sharpen:
+        r.image = sharpen(r.image, dpi, 0.5 * s)
+        r.steps.append("sharpen")
+    if opt.rotate and detector is not None:
+        r.rotation = upright_by_faces(r.image, detector)
+        if r.rotation:
+            r.image = rotate(r.image, r.rotation)
+            r.steps.append(f"rotate:{r.rotation}")
+    return r
+
+
+def enhance_back(img: np.ndarray, dpi: float, opt: Options = Options()) -> Result:
+    r = Result(img)
+    if opt.dust:
+        r.image, n = remove_dust(r.image, dpi, opt.strength)
+        r.steps.append(f"dust:{n}")
+    if opt.contrast or opt.color:
+        lab = cv2.cvtColor(r.image, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        l = _stretch(l, 0.5, 99.5)
+        l = cv2.createCLAHE(clipLimit=1.5 + 1.0 * opt.strength, tileGridSize=(8, 8)).apply(l)
+        r.image = cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
+        r.steps.append("contrast")
+    if opt.sharpen:
+        r.image = sharpen(r.image, dpi, 0.4 * opt.strength)
+        r.steps.append("sharpen")
+    if opt.rotate and text_lines_vertical(r.image):
+        # Direction of writing can't be told without reading it; most people
+        # write on a sideways photo with its top to the left, hence clockwise.
+        r.rotation = 90
+        r.image = rotate(r.image, 90)
+        r.steps.append("rotate:90")
+    return r
