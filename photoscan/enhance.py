@@ -4,9 +4,9 @@ Only ever writes copies (enhanced/...); the untouched photos and raw scans stay.
 
 Fronts:  dust/spot removal -> light noise reduction -> colour/levels fix
          (black & white prints get their yellow/green tint removed) ->
-         mild local contrast -> light sharpening -> turn upright by faces.
-Backs:   levels + strong local contrast so faded pencil and ink read better,
-         turned so lines of writing run horizontally.
+         a little more contrast -> light sharpening -> turn upright by faces.
+Backs:   paper evened out to near white and writing darkened, so faded pencil
+         and ink read better; turned so lines of writing run horizontally.
 """
 from __future__ import annotations
 
@@ -120,20 +120,40 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
     return cv2.addWeighted(stretched, w, img, 1 - w, 0), False
 
 
-def local_contrast(img: np.ndarray, clip: float) -> np.ndarray:
+def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
+    """Light grain reduction; also tones down the dimpled texture of silk-finish paper."""
+    h = 5.0 * strength
+    return cv2.fastNlMeansDenoisingColored(img, None, h, h, 7, 21)
+
+
+def global_contrast(img: np.ndarray, amount: float = 0.08) -> np.ndarray:
+    """A little more contrast over the whole photo, around mid-grey.
+
+    (Local contrast methods like CLAHE make paper texture and grain stand out.)"""
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8))
-    return cv2.cvtColor(cv2.merge([clahe.apply(l), a, b]), cv2.COLOR_LAB2BGR)
+    t = np.arange(256, dtype=np.float32)
+    lut = np.clip(128 + (t - 128) * (1 + amount), 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge([cv2.LUT(l, lut), a, b]), cv2.COLOR_LAB2BGR)
 
 
-def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
-    h = 3.0 * strength  # light: film grain only
-    return cv2.fastNlMeansDenoisingColored(img, None, h, h, 5, 15)
+def flatten_paper(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
+    """For backs: even out the paper (stains, yellowing) to near white and
+    darken the writing, keeping the ink's colour."""
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    k = _px(dpi, 2.0) | 1  # wider than a pen stroke
+    bg = cv2.morphologyEx(l, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    bg = cv2.GaussianBlur(bg, (0, 0), k)
+    flat = l.astype(np.float32) / np.maximum(bg.astype(np.float32), 1) * 245
+    flat = 255 - (255 - flat) * (1 + 0.6 * strength)
+    l = np.clip(flat, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
 
 
 def sharpen(img: np.ndarray, dpi: float, amount: float = 0.6) -> np.ndarray:
-    sigma = max(0.8, 1.2 * dpi / 600.0)
+    # A wide radius sharpens features without picking out paper texture and grain.
+    sigma = max(0.8, 2.4 * dpi / 600.0)
     blur = cv2.GaussianBlur(img, (0, 0), sigma)
     return cv2.addWeighted(img, 1 + amount, blur, -amount, 0)
 
@@ -248,10 +268,10 @@ def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detecto
         r.image, r.monochrome = fix_color(r.image, s)
         r.steps.append("bw-neutral" if r.monochrome else "color")
     if opt.contrast:
-        r.image = local_contrast(r.image, 1.2 + 0.6 * s)
+        r.image = global_contrast(r.image, 0.08 * s)
         r.steps.append("contrast")
     if opt.sharpen:
-        r.image = sharpen(r.image, dpi, 0.5 * s)
+        r.image = sharpen(r.image, dpi, 0.25 * s)
         r.steps.append("sharpen")
     if opt.rotate and detector is not None:
         r.rotation = upright_by_faces(r.image, detector)
@@ -267,14 +287,10 @@ def enhance_back(img: np.ndarray, dpi: float, opt: Options = Options()) -> Resul
         r.image, n = remove_dust(r.image, dpi, opt.strength)
         r.steps.append(f"dust:{n}")
     if opt.contrast or opt.color:
-        lab = cv2.cvtColor(r.image, cv2.COLOR_BGR2LAB)
-        l, a, b = cv2.split(lab)
-        l = _stretch(l, 0.5, 99.5)
-        l = cv2.createCLAHE(clipLimit=1.5 + 1.0 * opt.strength, tileGridSize=(8, 8)).apply(l)
-        r.image = cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
+        r.image = flatten_paper(r.image, dpi, opt.strength)
         r.steps.append("contrast")
     if opt.sharpen:
-        r.image = sharpen(r.image, dpi, 0.4 * opt.strength)
+        r.image = sharpen(r.image, dpi, 0.25 * opt.strength)
         r.steps.append("sharpen")
     if opt.rotate and text_lines_vertical(r.image):
         # Direction of writing can't be told without reading it; most people
