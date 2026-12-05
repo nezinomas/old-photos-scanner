@@ -83,18 +83,17 @@ def plan_pairs(front: Side, back: Side | None, bed_w_in: float, mode: str):
     return pair(front.regions, front.dpi, back.regions, back.dpi, bed_w_in, mode)
 
 
-def preview_images(front: Side, back: Side | None, pairs, first_id: int):
+def preview_images(front: Side, back: Side | None, pairs, first_id: int, ids=None):
     """Previews labelled with the ids the photos will get."""
     f_labels = [""] * len(front.regions)
     b_labels = [""] * (len(back.regions) if back else 0)
-    n = first_id
-    for fi, bi, _ in pairs:
+    ids = ids or [first_id + k for k in range(len(pairs))]
+    for (fi, bi, _), n in zip(pairs, ids):
         label = f"{n:04d}"
         if fi is not None:
             f_labels[fi] = label
         if bi is not None:
             b_labels[bi] = label + ("" if fi is not None else "?")
-        n += 1
     fp = draw_preview(front.img, front.regions, front.dpi, f_labels)
     bp = draw_preview(back.img, back.regions, back.dpi, b_labels) if back else None
     return fp, bp
@@ -123,6 +122,14 @@ def save_batch(
         batch_no = int(redo["batch"])
         first_id = int(redo["photos"][0]["id"])
         now = redo["scanned_at"]
+    # Photo numbers: new ones count up; a redone batch keeps its old numbers and
+    # any extra photo found (e.g. two that had been taken as one) gets a new one.
+    if redo is None:
+        ids = [first_id + k for k in range(len(pairs))]
+    else:
+        old_ids = [int(p["id"]) for p in redo["photos"]]
+        extra = len(pairs) - len(old_ids)
+        ids = old_ids[:len(pairs)] + [archive.next_photo + k for k in range(max(0, extra))]
     bdir = archive.batch_dir(batch_no)
     bdir.mkdir(parents=True, exist_ok=True)
 
@@ -131,14 +138,13 @@ def save_batch(
         write_image(bdir / "front.png", front.img)
         if back is not None:
             write_image(bdir / "back.png", back.img)
-    fp, bp = preview_images(front, back, pairs, first_id)
+    fp, bp = preview_images(front, back, pairs, first_id, ids)
     write_image(bdir / "front_preview.jpg", fp, quality=85)
     if bp is not None:
         write_image(bdir / "back_preview.jpg", bp, quality=85)
 
     rows, photos_meta = [], []
-    pid = first_id
-    for fi, bi, cost in pairs:
+    for (fi, bi, cost), pid in zip(pairs, ids):
         name = f"{pid:04d}"
         row = {"id": name, "batch": batch_no,
                "batch_type": "with backs" if back is not None else "fronts only", "front_dpi": front.dpi,
@@ -181,7 +187,6 @@ def save_batch(
         meta["pair_cost"] = cost
         rows.append(row)
         photos_meta.append(meta)
-        pid += 1
 
     info = {
         "batch": batch_no,
@@ -208,6 +213,9 @@ def save_batch(
         (bdir / "batch.json").write_text(json.dumps(info, indent=2, ensure_ascii=False),
                                          encoding="utf-8")
         archive.update_manifest(rows)
+        extra = len(pairs) - len(redo["photos"])
+        if extra > 0:
+            archive.use_photo_numbers(extra)
     return rows
 
 
@@ -227,9 +235,10 @@ def redo_batch(archive: Archive, batch_no: int, sensitivity: float = 1.5,
         back = detect_backs(front, bimg, old["back"]["dpi"], bed_w, mode, sensitivity, min_size_in)
         front = refine_fronts(front, back, bed_w, mode, sensitivity, min_size_in)
     pairs = plan_pairs(front, back, bed_w, mode)
-    if len(pairs) != len(old["photos"]):
+    if len(pairs) < len(old["photos"]):
         raise ValueError(f"batch {batch_no} now gives {len(pairs)} photos instead of "
-                         f"{len(old['photos'])}; scan it again instead")
+                         f"{len(old['photos'])}; nothing changed. Try another "
+                         f"--sensitivity, or scan it again")
     for p in old["photos"]:  # remove the old cut-outs (names may change, e.g. a lost back)
         for side in ("front", "back"):
             if side in p:

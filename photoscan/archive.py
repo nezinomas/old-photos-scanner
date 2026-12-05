@@ -156,6 +156,10 @@ class Archive:
             w.writerows(existing)
         os.replace(tmp, self.manifest)
 
+    def use_photo_numbers(self, n: int) -> None:
+        self.state["next_photo"] = self.next_photo + n
+        self._save_state()
+
     def commit_batch(self, batch_no: int, photos_used: int) -> None:
         self.state["next_batch"] = batch_no + 1
         self.state["next_photo"] = self.next_photo + photos_used
