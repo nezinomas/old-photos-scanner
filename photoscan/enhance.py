@@ -34,6 +34,7 @@ class Options:
     contrast: bool = True
     sharpen: bool = True
     rotate: bool = True
+    cast: bool = False  # off: colour prints keep their colours (use --with cast)
     strength: float = 1.0  # 0.5 = gentler, 1.5 = stronger
 
 
@@ -247,6 +248,22 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
     return fix_exposure(out), False
 
 
+def reduce_cast(img: np.ndarray, amount: float = 0.5) -> np.ndarray:
+    """Take part of an overall colour cast out of a colour print (e.g. the
+    red of a print whose blue-green dye has faded). The lightest and darkest
+    parts are moved part of the way to neutral; amount 1.0 = fully neutral."""
+    f = img.astype(np.float32)
+    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    hi_t, lo_t = np.percentile(lum, (98.5, 1.0))
+    white = np.median(f[lum >= hi_t], axis=0)
+    black = np.median(f[lum <= lo_t], axis=0)
+    amount = float(np.clip(amount, 0.0, 1.0))
+    target_w = white * (1 - amount) + white.mean() * amount
+    target_b = black * (1 - amount) + black.mean() * amount
+    scale = (target_w - target_b) / np.maximum(white - black, 10)
+    return np.clip((f - black) * scale + target_b, 0, 255).astype(np.uint8)
+
+
 def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
     """Light grain reduction; also tones down the dimpled texture of silk-finish paper."""
     h = 5.0 * strength
@@ -406,6 +423,9 @@ def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detecto
         toned = toning_strength(r.image) >= TONED
         r.image, r.monochrome = fix_color(r.image, s)
         r.steps.append(("bw-toned" if toned else "bw-neutral") if r.monochrome else "color")
+    if opt.cast and not r.monochrome:
+        r.image = reduce_cast(r.image, 0.5 * s)
+        r.steps.append("cast")
     if opt.contrast:
         r.image = global_contrast(r.image, 0.05 * s)
         r.steps.append("contrast")

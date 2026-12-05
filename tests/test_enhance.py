@@ -170,3 +170,16 @@ def test_sunny_print_with_real_shadows_only_darkened_a_little():
     out = enh.fix_exposure(sunny)
     dark = sunny[:, :200]
     assert np.median(out[:, :200]) > np.median(dark) * 0.75  # shadows not crushed (was ~0.3)
+
+
+def test_cast_reduced_only_when_asked():
+    img = _photo(3)
+    red = np.clip(img.astype(int) * [0.75, 0.85, 1.0] + [0, 0, 30], 0, 255).astype(np.uint8)
+    def bias(x):
+        m = x.reshape(-1, 3).mean(0)
+        return m[2] - m[0]
+    assert bias(enh.reduce_cast(red, 0.5)) < bias(red) * 0.8
+    res = enh.enhance_front(red, DPI, enh.Options(rotate=False))
+    assert "cast" not in res.steps
+    res = enh.enhance_front(red, DPI, enh.Options(rotate=False, cast=True))
+    assert "cast" in res.steps
