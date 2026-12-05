@@ -59,9 +59,10 @@ Fronts get, in this order:
    flecks are filled in. Tears and big scratches are left alone.
 3. **Noise reduction**: smoothing of film grain. **Off by default**, because
    it makes soft or blurry photos look waxy. Turn it on with `--with denoise`.
-4. **Colour and levels**: faded colour prints get their colour cast reduced.
-   Black-and-white prints, including yellowed, toned or stained ones, become
-   neutral grey, which also takes out coloured stains. Washed-out or very
+4. **Colour and levels**: faded colour prints get their colour cast corrected
+   from their whitest and darkest parts, so real colours stay. Black-and-white
+   prints with light yellowing become neutral grey, which also takes out
+   coloured stains; brown, sepia or red toned prints keep their tone, made even. Washed-out or very
    dark prints get their mid-tones brought back to a normal brightness.
 5. **Contrast**: a little more contrast in the mid-tones; highlights don't burn out.
 6. **Sharpening**: light.

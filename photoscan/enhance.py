@@ -126,7 +126,10 @@ def is_monochrome(img: np.ndarray) -> bool:
         m = bins == k
         ra[m] = a[m] - np.median(a[m])
         rb[m] = b[m] - np.median(b[m])
-    return float(np.percentile(np.hypot(ra, rb), 75)) < 5.0
+    r = np.hypot(ra, rb)
+    # A faded colour photo may be mostly beige, but some of it (a red carpet,
+    # flowers) still differs clearly; stains and toning don't cover that much.
+    return float(np.percentile(r, 75)) < 5.0 and float((r > 12).mean()) < 0.03
 
 
 def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float,
@@ -155,17 +158,77 @@ def fix_exposure(img: np.ndarray, lo: float = 0.35, hi: float = 0.68) -> np.ndar
     return cv2.cvtColor(cv2.merge([cv2.LUT(l, lut), a, b]), cv2.COLOR_LAB2BGR)
 
 
+def _tone_curve(l: np.ndarray, a: np.ndarray, b: np.ndarray):
+    """Median colour (a, b) of a monochrome print at each brightness level."""
+    small = lambda x: cv2.resize(x, (256, 256), interpolation=cv2.INTER_AREA).ravel()
+    ls, as_, bs = small(l).astype(np.float32), small(a).astype(np.float32), small(b).astype(np.float32)
+    ca, cb = np.full(256, 128.0, np.float32), np.full(256, 128.0, np.float32)
+    centers, va, vb = [], [], []
+    for lo in range(0, 256, 16):
+        m = (ls >= lo) & (ls < lo + 16)
+        if m.sum() > 50:
+            centers.append(lo + 8)
+            va.append(np.median(as_[m]))
+            vb.append(np.median(bs[m]))
+    if centers:
+        x = np.arange(256)
+        ca, cb = np.interp(x, centers, va), np.interp(x, centers, vb)
+    return ca.astype(np.float32), cb.astype(np.float32)
+
+
+def toning_strength(img: np.ndarray) -> float:
+    """How strongly a monochrome print is toned (sepia, brown, red); in Lab units."""
+    lab = cv2.cvtColor(cv2.resize(img, (256, 256), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2LAB)
+    l, a, b = [c.astype(np.float32).ravel() for c in cv2.split(lab)]
+    mid = (l > 60) & (l < 200)
+    if mid.sum() < 100:
+        return 0.0
+    return float(np.hypot(np.median(a[mid]) - 128, np.median(b[mid]) - 128))
+
+
+TONED = 11.0  # above this a monochrome print is treated as deliberately toned
+
+
 def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]:
-    """Auto levels. Colour prints: per-channel stretch removes faded casts.
-    Black & white prints: converted to neutral grey (removes yellowing)."""
-    mono = is_monochrome(img)
-    if mono:
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        gray = _stretch(gray, 0.3, 99.9)
-        return fix_exposure(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)), True
-    stretched = cv2.merge([_stretch(c, 0.5, 99.9) for c in cv2.split(img)])
-    w = min(1.0, 0.7 * strength)  # don't go all the way: keeps some period look
-    return fix_exposure(cv2.addWeighted(stretched, w, img, 1 - w, 0)), False
+    """Auto levels and colour.
+
+    Black & white prints: a light yellowing becomes neutral grey; a real
+    toning (sepia, brown, red) is kept but made even, so stains disappear.
+    Colour prints: white and black points are taken from the lightest and
+    darkest parts of the picture, which corrects the overall cast of a faded
+    print while keeping real colours (a red carpet stays red)."""
+    if is_monochrome(img):
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        tone = toning_strength(img)
+        l2 = _stretch(l, 0.3, 99.9)
+        if tone >= TONED:
+            ca, cb = _tone_curve(l, a, b)
+            # Colour follows the original brightness, so the tone stays the same.
+            a2 = cv2.LUT(l, np.clip(ca, 0, 255).astype(np.uint8))
+            b2 = cv2.LUT(l, np.clip(cb, 0, 255).astype(np.uint8))
+        else:
+            a2 = np.full_like(a, 128)
+            b2 = np.full_like(b, 128)
+        out = cv2.cvtColor(cv2.merge([l2, a2, b2]), cv2.COLOR_LAB2BGR)
+        return fix_exposure(out), True
+
+    f = img.astype(np.float32)
+    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    hi_t, lo_t = np.percentile(lum, (98.5, 1.0))
+    white = np.median(f[lum >= hi_t], axis=0)  # what should be white, per channel
+    black = np.median(f[lum <= lo_t], axis=0)
+    w = min(1.0, 0.85 * strength)
+    target_w = white.mean() * (1 - w) + 245 * w
+    target_b = black.mean() * (1 - w) + 10 * w
+    scale = (target_w - target_b) / np.maximum(white - black, 10)
+    out = (f - black) * scale + target_b
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    # Faded dyes: give back a little saturation.
+    hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
+    hsv[..., 1] = np.clip(hsv[..., 1] * (1 + 0.15 * strength), 0, 255)
+    out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    return fix_exposure(out), False
 
 
 def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
@@ -324,8 +387,9 @@ def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detecto
         r.image = denoise(r.image, dpi, s)
         r.steps.append("denoise")
     if opt.color:
+        toned = toning_strength(r.image) >= TONED
         r.image, r.monochrome = fix_color(r.image, s)
-        r.steps.append("bw-neutral" if r.monochrome else "color")
+        r.steps.append(("bw-toned" if toned else "bw-neutral") if r.monochrome else "color")
     if opt.contrast:
         r.image = global_contrast(r.image, 0.05 * s)
         r.steps.append("contrast")

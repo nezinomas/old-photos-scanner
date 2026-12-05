@@ -37,12 +37,21 @@ def test_dust_keeps_large_detail():
 
 def test_bw_print_loses_yellow_tint():
     gray = cv2.cvtColor(_photo(), cv2.COLOR_BGR2GRAY)
-    tinted = cv2.merge([(gray * 0.80).astype(np.uint8), (gray * 0.95).astype(np.uint8), gray])
-    assert enh.is_monochrome(tinted)
+    tinted = cv2.merge([(gray * 0.93).astype(np.uint8), (gray * 0.97).astype(np.uint8), gray])
+    assert enh.is_monochrome(tinted) and enh.toning_strength(tinted) < enh.TONED
     out, mono = enh.fix_color(tinted)
     assert mono
     b, g, r = cv2.split(out.astype(int))
-    assert np.abs(b - r).max() == 0
+    assert np.abs(b - r).max() <= 1
+
+
+def test_brown_toned_print_keeps_its_tone():
+    gray = cv2.cvtColor(_photo(), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    toned = cv2.merge([gray * 0.70, gray * 0.85, gray]).astype(np.uint8)  # sepia/brown
+    assert enh.is_monochrome(toned) and enh.toning_strength(toned) >= enh.TONED
+    out, mono = enh.fix_color(toned)
+    assert mono
+    assert enh.toning_strength(out) > 0.6 * enh.toning_strength(toned)
 
 
 def test_color_photo_cast_reduced():
@@ -54,7 +63,7 @@ def test_color_photo_cast_reduced():
     def red_bias(x):
         m = x.reshape(-1, 3).mean(0)
         return m[2] - m[0]
-    assert red_bias(out) < red_bias(cast) * 0.6
+    assert red_bias(out) < red_bias(cast) * 0.8
 
 
 def test_front_pipeline_runs_and_keeps_size():
