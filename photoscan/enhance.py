@@ -29,7 +29,7 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 class Options:
     glare: bool = True
     dust: bool = True
-    denoise: bool = True
+    denoise: bool = False  # off: makes soft photos look waxy (use --with denoise)
     color: bool = True
     contrast: bool = True
     sharpen: bool = True

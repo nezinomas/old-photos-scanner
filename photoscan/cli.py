@@ -23,7 +23,13 @@ def _enhance_options(args) -> "enh.Options | None":
     if bad:
         raise SystemExit(f"unknown step(s) for --skip: {', '.join(sorted(bad))}; "
                          f"choose from {', '.join(STEPS)}")
-    return enh.Options(**{k: k not in skip for k in STEPS}, strength=args.strength)
+    extra = {x.strip() for x in (getattr(args, "with_", None) or "").split(",") if x.strip()}
+    bad = extra - set(STEPS)
+    if bad:
+        raise SystemExit(f"unknown step(s) for --with: {', '.join(sorted(bad))}")
+    defaults = enh.Options()
+    flags = {k: (getattr(defaults, k) or k in extra) and k not in skip for k in STEPS}
+    return enh.Options(**flags, strength=args.strength)
 
 
 def _open(path: Path) -> None:
@@ -272,6 +278,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="touch-up strength: 0.5 gentler, 1.5 stronger (default 1)")
         sp.add_argument("--skip", metavar="STEPS",
                         help="comma-separated touch-up steps to leave out: " + ",".join(STEPS))
+        sp.add_argument("--with", dest="with_", metavar="STEPS",
+                        help="touch-up steps that are off by default to turn on (denoise)")
 
     s = sub.add_parser("scan", help="interactive scanning (default)")
     s.add_argument("--front-dpi", type=int, default=600)
