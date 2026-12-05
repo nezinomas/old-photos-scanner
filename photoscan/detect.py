@@ -1,0 +1,196 @@
+"""Find individual photos on a flatbed scan, and cut them out straight.
+
+The scan is analysed at a low working resolution (WORK_DPI). The background
+colour is estimated from a thin strip along the edges of the scan (that is the
+scanner lid, or the black sheet laid over the photos). Everything that differs
+clearly from it, or that has a strong edge, is treated as "photo". Each blob is
+fitted with the smallest rotated rectangle, which gives both position and skew.
+
+A dark background (black paper over the photos) makes this far more reliable,
+especially for photos with white borders.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, asdict
+
+import cv2
+import numpy as np
+
+WORK_DPI = 50
+
+
+@dataclass
+class Region:
+    """A detected photo, in full-resolution pixel coordinates of its scan."""
+
+    cx: float
+    cy: float
+    width: float  # along the photo's own x axis, after deskew
+    height: float
+    angle: float  # degrees the photo is rotated on the glass, in [-45, 45)
+    corners: list  # [[x, y] * 4] ordered top-left, top-right, bottom-right, bottom-left
+
+    def in_inches(self, dpi: float) -> dict:
+        return {
+            "cx": round(self.cx / dpi, 3),
+            "cy": round(self.cy / dpi, 3),
+            "width": round(self.width / dpi, 3),
+            "height": round(self.height / dpi, 3),
+            "angle": round(self.angle, 2),
+        }
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["corners"] = [[round(x, 1), round(y, 1)] for x, y in self.corners]
+        for k in ("cx", "cy", "width", "height", "angle"):
+            d[k] = round(d[k], 2)
+        return d
+
+
+def _order_corners(pts: np.ndarray) -> tuple[np.ndarray, float]:
+    """Order 4 rectangle corners TL, TR, BR, BL and return the skew angle in [-45, 45)."""
+    pts = np.asarray(pts, dtype=np.float64)
+    c = pts.mean(axis=0)
+    e = pts[1] - pts[0]
+    a = math.degrees(math.atan2(e[1], e[0]))
+    a = ((a + 45.0) % 90.0) - 45.0
+    r = math.radians(-a)
+    rot = np.array([[math.cos(r), -math.sin(r)], [math.sin(r), math.cos(r)]])
+    q = (pts - c) @ rot.T  # now axis-aligned
+    s = q[:, 0] + q[:, 1]
+    d = q[:, 0] - q[:, 1]
+    tl, br = int(np.argmin(s)), int(np.argmax(s))
+    tr, bl = int(np.argmax(d)), int(np.argmin(d))
+    return pts[[tl, tr, br, bl]], a
+
+
+def find_photos(
+    img: np.ndarray,
+    dpi: float,
+    min_size_in: float = 0.8,
+    sensitivity: float = 1.0,
+    pad_in: float = 0.02,
+    return_mask: bool = False,
+):
+    """Return a list of Region for each photo found on the scan `img` (BGR)."""
+    scale = WORK_DPI / float(dpi)
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (3, 3), 0)
+    h, w = small.shape[:2]
+
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    b = max(2, int(0.12 * WORK_DPI))
+    strip = np.concatenate(
+        [
+            lab[:b].reshape(-1, 3),
+            lab[-b:].reshape(-1, 3),
+            lab[:, :b].reshape(-1, 3),
+            lab[:, -b:].reshape(-1, 3),
+        ]
+    )
+    bg = np.median(strip, axis=0)
+    dist = np.linalg.norm(lab - bg, axis=2)
+    strip_dist = np.linalg.norm(strip - bg, axis=1)
+    noise = float(np.percentile(strip_dist, 90))
+    thr = max(10.0, noise * 2.0 + 6.0) / sensitivity
+    mask = (dist > thr).astype(np.uint8) * 255
+
+    # Edges help with photos whose border is close to the background colour.
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, int(40 / sensitivity), int(110 / sensitivity))
+    mask = cv2.bitwise_or(mask, edges)
+
+    k = max(3, int(0.08 * WORK_DPI) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+
+    # Fill holes so each photo becomes one solid blob.
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    solid = np.zeros_like(mask)
+    cv2.drawContours(solid, contours, -1, 255, thickness=cv2.FILLED)
+    # Remove dust, hairs and thin scratches on the glass.
+    ko = max(3, int(0.2 * WORK_DPI) | 1)
+    solid = cv2.morphologyEx(
+        solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (ko, ko))
+    )
+
+    contours, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_px = min_size_in * WORK_DPI
+    regions: list[Region] = []
+    inv = 1.0 / scale
+    pad = pad_in * dpi
+    for cnt in contours:
+        (cx, cy), (rw, rh), ang = cv2.minAreaRect(cnt)
+        if min(rw, rh) < min_px:
+            continue
+        # A photo should fill most of its rectangle; skip odd shapes (lint, tape).
+        if cv2.contourArea(cnt) < 0.6 * rw * rh:
+            continue
+        box = cv2.boxPoints(((cx, cy), (rw, rh), ang)) * inv
+        corners, skew = _order_corners(box)
+        width = float(np.linalg.norm(corners[1] - corners[0])) + 2 * pad
+        height = float(np.linalg.norm(corners[3] - corners[0])) + 2 * pad
+        ccx, ccy = corners.mean(axis=0)
+        corners = cv2.boxPoints(((ccx, ccy), (width, height), skew))
+        corners, skew = _order_corners(corners)
+        regions.append(
+            Region(float(ccx), float(ccy), width, height, float(skew), corners.tolist())
+        )
+
+    regions = reading_order(regions, dpi)
+    if return_mask:
+        return regions, solid
+    return regions
+
+
+def reading_order(regions: list[Region], dpi: float) -> list[Region]:
+    """Sort top-to-bottom in rows, then left-to-right."""
+    if not regions:
+        return regions
+    rs = sorted(regions, key=lambda r: r.cy)
+    rows: list[list[Region]] = [[rs[0]]]
+    for r in rs[1:]:
+        row = rows[-1]
+        row_cy = sum(x.cy for x in row) / len(row)
+        row_h = max(x.height for x in row)
+        if abs(r.cy - row_cy) < max(row_h, r.height) * 0.5:
+            row.append(r)
+        else:
+            rows.append([r])
+    return [r for row in rows for r in sorted(row, key=lambda x: x.cx)]
+
+
+def extract(img: np.ndarray, region: Region) -> np.ndarray:
+    """Cut out one photo and rotate it straight."""
+    corners = np.array(region.corners, dtype=np.float32)
+    w = int(round(region.width))
+    h = int(round(region.height))
+    H, W = img.shape[:2]
+    if abs(region.angle) < 0.15:
+        x0 = int(round(region.cx - w / 2))
+        y0 = int(round(region.cy - h / 2))
+        x0c, y0c = max(0, x0), max(0, y0)
+        x1c, y1c = min(W, x0 + w), min(H, y0 + h)
+        return img[y0c:y1c, x0c:x1c].copy()
+    dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(corners, dst)
+    return cv2.warpPerspective(
+        img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE
+    )
+
+
+def draw_preview(img: np.ndarray, regions: list[Region], dpi: float, labels=None,
+                 preview_dpi: float = 75) -> np.ndarray:
+    """Small JPEG-able picture of the scan with numbered outlines."""
+    s = preview_dpi / float(dpi)
+    small = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    thick = max(2, int(preview_dpi / 25))
+    for i, r in enumerate(regions):
+        pts = (np.array(r.corners) * s).astype(np.int32)
+        cv2.polylines(small, [pts], True, (0, 0, 255), thick)
+        label = str(labels[i]) if labels else str(i + 1)
+        org = (int(r.cx * s) - 20 * len(label), int(r.cy * s) + 20)
+        cv2.putText(small, label, org, cv2.FONT_HERSHEY_SIMPLEX, 2.0, (255, 255, 255), 8)
+        cv2.putText(small, label, org, cv2.FONT_HERSHEY_SIMPLEX, 2.0, (0, 0, 255), 3)
+    return small
