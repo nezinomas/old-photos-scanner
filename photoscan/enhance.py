@@ -140,6 +140,21 @@ def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float,
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def fix_exposure(img: np.ndarray, lo: float = 0.35, hi: float = 0.68) -> np.ndarray:
+    """Faded (washed-out) or very dark prints: bring the mid-tones back into a
+    normal range with a gamma curve. Normal prints are left alone."""
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    med = float(np.median(l)) / 255.0
+    if lo <= med <= hi or med <= 0.02 or med >= 0.98:
+        return img
+    target = hi if med > hi else lo
+    gamma = float(np.clip(np.log(target) / np.log(med), 0.6, 1.8))
+    t = np.arange(256, dtype=np.float32) / 255.0
+    lut = np.clip((t ** gamma) * 255, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge([cv2.LUT(l, lut), a, b]), cv2.COLOR_LAB2BGR)
+
+
 def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]:
     """Auto levels. Colour prints: per-channel stretch removes faded casts.
     Black & white prints: converted to neutral grey (removes yellowing)."""
@@ -147,10 +162,10 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
     if mono:
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         gray = _stretch(gray, 0.3, 99.9)
-        return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), True
+        return fix_exposure(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)), True
     stretched = cv2.merge([_stretch(c, 0.5, 99.9) for c in cv2.split(img)])
     w = min(1.0, 0.7 * strength)  # don't go all the way: keeps some period look
-    return cv2.addWeighted(stretched, w, img, 1 - w, 0), False
+    return fix_exposure(cv2.addWeighted(stretched, w, img, 1 - w, 0)), False
 
 
 def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
@@ -307,7 +322,7 @@ def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detecto
         r.image, r.monochrome = fix_color(r.image, s)
         r.steps.append("bw-neutral" if r.monochrome else "color")
     if opt.contrast:
-        r.image = global_contrast(r.image, 0.08 * s)
+        r.image = global_contrast(r.image, 0.05 * s)
         r.steps.append("contrast")
     if opt.sharpen:
         r.image = sharpen(r.image, dpi, 0.25 * s)
