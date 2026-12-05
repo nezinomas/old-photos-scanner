@@ -81,18 +81,20 @@ def find_photos(
 
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
     b = max(2, int(0.12 * WORK_DPI))
-    strip = np.concatenate(
-        [
-            lab[:b].reshape(-1, 3),
-            lab[-b:].reshape(-1, 3),
-            lab[:, :b].reshape(-1, 3),
-            lab[:, -b:].reshape(-1, 3),
-        ]
-    )
-    bg = np.median(strip, axis=0)
+    sides = [
+        lab[:b].reshape(-1, 3),
+        lab[-b:].reshape(-1, 3),
+        lab[:, :b].reshape(-1, 3),
+        lab[:, -b:].reshape(-1, 3),
+    ]
+    bg = np.median(np.concatenate(sides), axis=0)
     dist = np.linalg.norm(lab - bg, axis=2)
-    strip_dist = np.linalg.norm(strip - bg, axis=1)
-    noise = float(np.percentile(strip_dist, 90))
+    # Lid noise, judged by the cleanest sides: a photo pushed against an edge
+    # of the glass must not make the lid look noisy.
+    side_noise = sorted(
+        float(np.percentile(np.linalg.norm(side - bg, axis=1), 90)) for side in sides
+    )
+    noise = side_noise[1]
     thr = max(10.0, noise * 2.0 + 6.0) / sensitivity
     mask = (dist > thr).astype(np.uint8) * 255
 
