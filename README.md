@@ -81,8 +81,12 @@ Options (for `scan`, `process` and `enhance`):
 
 - `--strength 0.5` gentler, `--strength 1.5` stronger.
 - `--skip denoise,rotate` leaves out steps. The steps are `glare`, `dust`, `denoise`,
-  `color`, `contrast`, `sharpen` and `rotate`.
+  `color`, `contrast`, `sharpen`, `rotate` and `cast`.
 - `--with denoise` turns on noise reduction.
+- `--with cast` takes half of an overall colour cast out of colour prints
+  (e.g. a print gone red because its blue-green dye faded). Off by default,
+  because old colour prints usually look right as printed. For one photo:
+  `.\scan.bat enhance 34 --force --with cast`.
 - `--no-enhance`: no touched-up copies at all.
 
 To redo the copies with other settings, for example all of them a bit

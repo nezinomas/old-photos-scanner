@@ -12,7 +12,7 @@ from . import enhance as enh
 from .pipeline import (Side, detect_backs, detect_side, enhance_archive, plan_pairs,
                        preview_images, redo_batch, refine_fronts, save_batch)
 
-STEPS = ("glare", "dust", "denoise", "color", "contrast", "sharpen", "rotate")
+STEPS = ("glare", "dust", "denoise", "color", "contrast", "sharpen", "rotate", "cast")
 
 
 def _enhance_options(args) -> "enh.Options | None":
@@ -305,7 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--skip", metavar="STEPS",
                         help="comma-separated touch-up steps to leave out: " + ",".join(STEPS))
         sp.add_argument("--with", dest="with_", metavar="STEPS",
-                        help="touch-up steps that are off by default to turn on (denoise)")
+                        help="touch-up steps that are off by default to turn on (denoise, cast)")
 
     s = sub.add_parser("scan", help="interactive scanning (default)")
     s.add_argument("--front-dpi", type=int, default=600)
