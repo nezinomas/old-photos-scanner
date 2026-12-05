@@ -101,6 +101,7 @@ def find_photos(
     edges = cv2.Canny(gray, int(40 / sensitivity), int(110 / sensitivity))
     mask = cv2.bitwise_or(mask, edges)
 
+    raw = mask.copy()  # before gaps get closed; used to tell touching photos apart
     k = max(3, int(0.08 * WORK_DPI) | 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
@@ -114,6 +115,8 @@ def find_photos(
     solid = cv2.morphologyEx(
         solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (ko, ko))
     )
+
+    solid = split_touching(solid, raw, min_size_in * WORK_DPI)
 
     contours, _ = cv2.findContours(solid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_px = min_size_in * WORK_DPI
@@ -142,6 +145,76 @@ def find_photos(
     if return_mask:
         return regions, solid
     return regions
+
+
+def _fill(mask: np.ndarray) -> float:
+    pts = cv2.findNonZero(mask)
+    if pts is None:
+        return 0.0
+    (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
+    return float(mask.sum()) / max(rw * rh, 1.0)
+
+
+def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
+    """Straight cut (axis, position) through a gap in the scan that splits a
+    blob into two well-filled rectangles; None if there is no such cut."""
+    area = float(blob.sum())
+    h, w = blob.shape
+    best, best_waste = None, None
+    for axis in (0, 1):
+        b = blob if axis == 0 else blob.T
+        r = (raw if axis == 0 else raw.T) > 0
+        n = b.shape[0]
+        # A gap row: across the blob, few pixels look like photo (on it or next to it).
+        rmin = r.copy()
+        rmin[1:] &= r[:-1]
+        rmin[:-1] &= r[1:]
+        inside = b.sum(axis=1)
+        photo = (rmin & (b > 0)).sum(axis=1)
+        prof = inside.astype(np.float32)
+        for cut in range(int(min_px), n - int(min_px)):
+            if inside[cut] == 0 or photo[cut] > 0.5 * inside[cut]:
+                continue
+            pa, pb = prof[:cut], prof[cut:]
+            waste = pa.max() * (pa > 0).sum() + pb.max() * (pb > 0).sum() - area
+            if best_waste is None or waste < best_waste:
+                best, best_waste = (axis, cut), waste
+    return best
+
+
+def split_touching(solid: np.ndarray, raw: np.ndarray, min_px: float) -> np.ndarray:
+    """Separate photos that ended up as one blob because they lay too close.
+
+    A single photo fills its (rotated) rectangle; two photos side by side
+    usually don't (different sizes, offset). Such a blob is cut along a line
+    where the scan shows a gap, if that leaves two well-filled rectangles.
+    A torn corner has no gap, so it isn't mistaken for two photos."""
+    out = solid.copy()
+    for _ in range(6):  # each round cuts each odd-shaped blob once
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(out, connectivity=4)
+        changed = False
+        for i in range(1, n):
+            x, y, w, h, area = stats[i]
+            if min(w, h) < min_px:
+                continue
+            blob = (labels[y:y + h, x:x + w] == i).astype(np.uint8)
+            if _fill(blob) >= 0.9:
+                continue
+            cut = _best_cut(blob, raw[y:y + h, x:x + w], min_px)
+            if cut is None:
+                continue
+            axis, pos = cut
+            parts = (blob[:pos], blob[pos:]) if axis == 0 else (blob[:, :pos], blob[:, pos:])
+            if min(_fill(p) for p in parts) < 0.8:
+                continue
+            if axis == 0:
+                out[y + pos - 1:y + pos + 1, x:x + w] = 0
+            else:
+                out[y:y + h, x + pos - 1:x + pos + 1] = 0
+            changed = True
+        if not changed:
+            break
+    return out
 
 
 def reading_order(regions: list[Region], dpi: float) -> list[Region]:

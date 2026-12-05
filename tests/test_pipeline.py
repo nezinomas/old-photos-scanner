@@ -229,3 +229,27 @@ def test_redo_batch_keeps_numbers_and_notes(tmp_path):
     assert man[5]["year"] == "1972"
     assert Archive(tmp_path / "archive").next_photo == 9
     assert (arch.enhanced / "0005_front.jpg").exists()
+
+
+def test_photos_lying_too_close_are_split_but_torn_photo_is_not():
+    dpi = 100
+    scan = np.full((1170, 850, 3), 243, np.uint8)
+    rng = np.random.default_rng(5)
+    def photo(x0, y0, w, h):
+        tex = cv2.resize(rng.integers(40, 200, (6, 6, 3), dtype=np.uint8), (w, h),
+                         interpolation=cv2.INTER_CUBIC)
+        scan[y0:y0 + h, x0:x0 + w] = tex
+    photo(200, 50, 450, 650)   # tall photo
+    photo(100, 712, 650, 420)  # wide photo just 3 mm below it
+    regions = find_photos(scan, dpi)
+    sizes = sorted((r.width / dpi, r.height / dpi) for r in regions)
+    assert len(sizes) == 2
+    for got, want in zip(sizes, [(4.5, 6.5), (6.5, 4.2)]):
+        assert abs(got[0] - want[0]) < 0.15 and abs(got[1] - want[1]) < 0.15
+
+    torn = np.full((1170, 850, 3), 243, np.uint8)
+    scan = torn
+    photo(150, 200, 550, 700)
+    scan[650:900, 550:700] = 243  # a corner torn off
+    regions = find_photos(scan, dpi)
+    assert len(regions) == 1
