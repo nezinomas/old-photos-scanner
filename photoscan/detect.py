@@ -210,6 +210,9 @@ def _fill(mask: np.ndarray) -> float:
     return float(mask.sum()) / max(rw * rh, 1.0)
 
 
+GAP_MAX = 0.1  # share of a cut line that may look like photo
+
+
 def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
     """Straight cut (axis, position) through a gap in the scan that splits a
     blob into two well-filled rectangles; None if there is no such cut."""
@@ -220,7 +223,9 @@ def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
         b = blob if axis == 0 else blob.T
         r = (raw if axis == 0 else raw.T) > 0
         n = b.shape[0]
-        # A gap row: across the blob, few pixels look like photo (on it or next to it).
+        # A gap row: across the blob, almost nothing looks like photo (on it
+        # or next to it). Real gaps measure ~0; a photo with a large white
+        # area (a ceiling, a wall) still has 20% or more along any line.
         rmin = r.copy()
         rmin[1:] &= r[:-1]
         rmin[:-1] &= r[1:]
@@ -230,7 +235,7 @@ def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
         raw_frac = (r & (b > 0)).sum(axis=1) / np.maximum(inside, 1)
         gap = np.zeros(n, bool)
         for cut in range(int(min_px), n - int(min_px)):
-            gap[cut] = inside[cut] > 0 and photo[cut] <= 0.5 * inside[cut]
+            gap[cut] = inside[cut] > 0 and photo[cut] <= GAP_MAX * inside[cut]
         for cut in np.flatnonzero(gap):
             pa, pb = prof[:cut], prof[cut:]
             waste = pa.max() * (pa > 0).sum() + pb.max() * (pb > 0).sum() - area
