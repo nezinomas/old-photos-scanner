@@ -108,11 +108,14 @@ def is_monochrome(img: np.ndarray) -> bool:
     return float(np.percentile(np.hypot(ra, rb), 75)) < 5.0
 
 
-def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float) -> np.ndarray:
+def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float,
+             lo_to: float = 6.0, hi_to: float = 250.0) -> np.ndarray:
+    """Levels: map the darkest/lightest few pixels to near black/white.
+    Stops short of pure black and white so highlights don't burn out."""
     lo, hi = np.percentile(ch, (lo_pct, hi_pct))
     if hi - lo < 10:
         return ch
-    out = (ch.astype(np.float32) - lo) * (255.0 / (hi - lo))
+    out = lo_to + (ch.astype(np.float32) - lo) * ((hi_to - lo_to) / (hi - lo))
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -122,9 +125,9 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
     mono = is_monochrome(img)
     if mono:
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        gray = _stretch(gray, 0.3, 99.7)
+        gray = _stretch(gray, 0.3, 99.9)
         return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), True
-    stretched = cv2.merge([_stretch(c, 0.5, 99.5) for c in cv2.split(img)])
+    stretched = cv2.merge([_stretch(c, 0.5, 99.9) for c in cv2.split(img)])
     w = min(1.0, 0.7 * strength)  # don't go all the way: keeps some period look
     return cv2.addWeighted(stretched, w, img, 1 - w, 0), False
 
@@ -136,13 +139,16 @@ def denoise(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
 
 
 def global_contrast(img: np.ndarray, amount: float = 0.08) -> np.ndarray:
-    """A little more contrast over the whole photo, around mid-grey.
+    """A little more contrast in the mid-tones (gentle S-curve).
 
-    (Local contrast methods like CLAHE make paper texture and grain stand out.)"""
+    Black and white stay where they are, so nothing burns out. (Local contrast
+    methods like CLAHE make paper texture and grain stand out.)"""
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
-    t = np.arange(256, dtype=np.float32)
-    lut = np.clip(128 + (t - 128) * (1 + amount), 0, 255).astype(np.uint8)
+    t = np.arange(256, dtype=np.float32) / 255.0
+    k = min(0.9, amount * 3)
+    curve = t - k * np.sin(2 * np.pi * t) / (2 * np.pi)
+    lut = np.clip(curve * 255, 0, 255).astype(np.uint8)
     return cv2.cvtColor(cv2.merge([cv2.LUT(l, lut), a, b]), cv2.COLOR_LAB2BGR)
 
 
