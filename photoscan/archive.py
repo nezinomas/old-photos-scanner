@@ -133,6 +133,29 @@ class Archive:
             for r in rows:
                 w.writerow(r)
 
+    def update_manifest(self, rows: list[dict]) -> None:
+        """Replace rows (by id) in the manifest, keeping year and notes typed in."""
+        with open(self.manifest, newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            fields = list(reader.fieldnames or MANIFEST_FIELDS)
+            existing = list(reader)
+        new = {r["id"]: r for r in rows}
+        for i, old in enumerate(existing):
+            if old["id"] in new:
+                r = dict(new.pop(old["id"]))
+                r["year"], r["notes"] = old.get("year", ""), old.get("notes", "")
+                existing[i] = {**old, **{k: r.get(k, "") for k in MANIFEST_FIELDS}}
+        existing.extend(new.values())
+        for k in MANIFEST_FIELDS:
+            if k not in fields:
+                fields.append(k)
+        tmp = self.manifest.with_suffix(".tmp")
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(existing)
+        os.replace(tmp, self.manifest)
+
     def commit_batch(self, batch_no: int, photos_used: int) -> None:
         self.state["next_batch"] = batch_no + 1
         self.state["next_photo"] = self.next_photo + photos_used

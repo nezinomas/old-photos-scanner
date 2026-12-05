@@ -122,6 +122,7 @@ The whole archive folder is ready to copy or sync to the web server later.
 |---|---|
 | `scan.bat devices` | List the scanners Windows can see |
 | `scan.bat enhance` | Make touched-up copies of scanned photos (see Touch-up) |
+| `scan.bat redo 4` | Cut batch 4 out again from its original scans with the current settings, keeping the same photo numbers (and the year/notes you typed). Add `--sensitivity 2` if a border was cut off. |
 | `scan.bat info` | Show all scanner settings (for troubleshooting) |
 | `scan.bat process front.tif back.tif` | Split and pair scans made with another program (Canon software, etc.). Add `--front-dpi 600 --back-dpi 400` if the files don't record their dpi. Leave out the back file for fronts only. Add `--dry-run DIR` to only make previews. |
 
