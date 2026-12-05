@@ -8,7 +8,22 @@ import time
 from pathlib import Path
 
 from .archive import Archive, default_archive_dir, read_image, write_image
-from .pipeline import Side, detect_side, plan_pairs, preview_images, save_batch
+from . import enhance as enh
+from .pipeline import (Side, detect_side, enhance_archive, plan_pairs, preview_images,
+                       save_batch)
+
+STEPS = ("dust", "denoise", "color", "contrast", "sharpen", "rotate")
+
+
+def _enhance_options(args) -> "enh.Options | None":
+    if not getattr(args, "enhance", True):
+        return None
+    skip = {x.strip() for x in (args.skip or "").split(",") if x.strip()}
+    bad = skip - set(STEPS)
+    if bad:
+        raise SystemExit(f"unknown step(s) for --skip: {', '.join(sorted(bad))}; "
+                         f"choose from {', '.join(STEPS)}")
+    return enh.Options(**{k: k not in skip for k in STEPS}, strength=args.strength)
 
 
 def _open(path: Path) -> None:
@@ -115,7 +130,8 @@ def cmd_scan(args) -> int:
         if not with_backs:
             pairs = plan_pairs(front, None, bed_w, args.flip)
             rows = save_batch(archive, front, None, pairs, bed_w, args.flip,
-                              photo_ext=args.format, source="scanner")
+                              photo_ext=args.format, source="scanner",
+                              enhance=_enhance_options(args))
             print("  saved photos " + ", ".join(r["id"] for r in rows) + " (fronts only)")
             continue
         print()
@@ -150,7 +166,8 @@ def cmd_scan(args) -> int:
                 continue
         pairs = plan_pairs(front, back, bed_w, args.flip)
         rows = save_batch(archive, front, back, pairs, bed_w, args.flip,
-                          photo_ext=args.format, source="scanner")
+                          photo_ext=args.format, source="scanner",
+                          enhance=_enhance_options(args))
         ids = ", ".join(r["id"] for r in rows)
         print(f"  saved photos {ids}")
     print("Bye. Your scans are in", archive.root)
@@ -188,8 +205,22 @@ def cmd_process(args) -> int:
         print(f"Dry run: previews written to {out}, nothing saved to the archive")
         return 0
     rows = save_batch(archive, front, back, pairs, bed_w, args.flip,
-                      photo_ext=args.format, source=f"files: {args.front}, {args.back}")
+                      photo_ext=args.format, source=f"files: {args.front}, {args.back}",
+                      enhance=_enhance_options(args))
     print("Saved photos " + ", ".join(r["id"] for r in rows) + f" in {archive.photos}")
+    return 0
+
+
+def cmd_enhance(args) -> int:
+    """Make (or remake with --force) touched-up copies of photos already scanned."""
+    archive = Archive(args.archive)
+    opt = _enhance_options(args)
+    if opt is None:
+        print("Nothing to do (--no-enhance)")
+        return 0
+    only = {f"{int(x):04d}" for x in args.ids} if args.ids else None
+    n = enhance_archive(archive, opt, force=args.force, only=only)
+    print(f"Enhanced {n} file(s) into {archive.enhanced}")
     return 0
 
 
@@ -227,6 +258,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="ignore things smaller than this (default 2 cm)")
         sp.add_argument("--format", choices=[".jpg", ".png", ".tif"], default=".jpg",
                         help="file type for cut-out photos (default .jpg, quality 95)")
+        enhance_opts(sp)
+
+    def enhance_opts(sp):
+        sp.add_argument("--no-enhance", dest="enhance", action="store_false",
+                        help="don't make touched-up copies in enhanced/")
+        sp.add_argument("--strength", type=float, default=1.0,
+                        help="touch-up strength: 0.5 gentler, 1.5 stronger (default 1)")
+        sp.add_argument("--skip", metavar="STEPS",
+                        help="comma-separated touch-up steps to leave out: " + ",".join(STEPS))
 
     s = sub.add_parser("scan", help="interactive scanning (default)")
     s.add_argument("--front-dpi", type=int, default=600)
@@ -250,6 +290,12 @@ def build_parser() -> argparse.ArgumentParser:
     common(pr)
     pr.set_defaults(func=cmd_process)
 
+    e = sub.add_parser("enhance", help="make touched-up copies of scanned photos")
+    e.add_argument("ids", nargs="*", help="photo numbers (default: all without a copy yet)")
+    e.add_argument("--force", action="store_true", help="redo copies that already exist")
+    enhance_opts(e)
+    e.set_defaults(func=cmd_enhance)
+
     d = sub.add_parser("devices", help="list scanners")
     d.set_defaults(func=cmd_devices)
     i = sub.add_parser("info", help="show scanner properties (troubleshooting)")
@@ -261,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not any(a in ("scan", "process", "devices", "info", "-h", "--help") for a in argv):
+    if not any(a in ("scan", "process", "enhance", "devices", "info", "-h", "--help") for a in argv):
         i = 0  # put "scan" after the global --archive option, if given
         while i < len(argv) and argv[i].startswith("--archive"):
             i += 1 if "=" in argv[i] else 2
