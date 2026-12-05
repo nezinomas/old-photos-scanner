@@ -116,3 +116,19 @@ def test_back_paper_is_evened_out():
     out = enh.flatten_paper(back, DPI)
     paper = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)[20:60]
     assert abs(int(paper[:, :400].mean()) - int(paper[:, 500:].mean())) < 6
+
+
+def test_glare_glints_removed_eye_light_kept():
+    dpi = 600
+    img = np.full((400, 400, 3), 90, np.uint8)
+    rng = np.random.default_rng(1)
+    for _ in range(300):  # thin bright glints
+        x, y = (int(v) for v in rng.integers(10, 390, 2))
+        cv2.line(img, (x, y), (x + 4, y + 1), (230, 230, 230), 1)
+    cv2.circle(img, (200, 200), 4, (250, 250, 250), -1)  # catchlight, ~0.3 mm
+    out = enh.remove_glare(img, dpi)
+    mask = np.ones(img.shape[:2], bool)
+    cv2.circle(mask.view(np.uint8), (200, 200), 8, 0, -1)
+    assert (img[mask][:, 0] > 150).sum() > 500
+    assert (out[mask][:, 0] > 150).sum() < 50
+    assert out[200, 200, 0] > 200

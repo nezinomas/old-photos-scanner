@@ -52,27 +52,30 @@ are never changed.
 
 Fronts get, in this order:
 
-1. **Dust and spot removal**: small specks from the glass and small white
+1. **Glints from textured paper**: many old prints have a dimpled or silky
+   surface that throws tiny white sparkles back at the scanner. These are
+   removed; the light in people's eyes is kept.
+2. **Dust and spot removal**: small specks from the glass and small white
    flecks are filled in. Tears and big scratches are left alone.
-2. **Noise reduction**: a light smoothing of film grain.
-3. **Colour and levels**: faded colour prints get their colour cast reduced.
-   Black-and-white prints lose their yellow or green tint and become neutral
-   grey.
-4. **Contrast**: a mild local contrast boost.
-5. **Sharpening**: light.
-6. **Upright**: if faces are found turned sideways or upside down, the photo is
+3. **Noise reduction**: a light smoothing of film grain.
+4. **Colour and levels**: faded colour prints get their colour cast reduced.
+   Black-and-white prints, including yellowed, toned or stained ones, become
+   neutral grey, which also takes out coloured stains.
+5. **Contrast**: a little more contrast in the mid-tones; highlights don't burn out.
+6. **Sharpening**: light.
+7. **Upright**: if faces are found turned sideways or upside down, the photo is
    turned so they're upright. The face detection model (about 230 KB) is
    downloaded once into `models\` the first time.
 
-Backs get dust removal, a strong contrast boost so faded pencil and ink read
-better, and light sharpening. If the lines of writing run up and down, the
+Backs get dust removal, the paper evened out to near white and the writing
+darkened so faded pencil and ink read better, and light sharpening. If the lines of writing run up and down, the
 back is turned a quarter turn clockwise. It can't tell left from right
 without reading the text, so a few may end up upside down.
 
 Options (for `scan`, `process` and `enhance`):
 
 - `--strength 0.5` gentler, `--strength 1.5` stronger.
-- `--skip denoise,rotate` leaves out steps. The steps are `dust`, `denoise`,
+- `--skip denoise,rotate` leaves out steps. The steps are `glare`, `dust`, `denoise`,
   `color`, `contrast`, `sharpen` and `rotate`.
 - `--no-enhance`: no touched-up copies at all.
 
