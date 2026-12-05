@@ -206,9 +206,8 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
 
     Black & white prints: a light yellowing becomes neutral grey; a real
     toning (sepia, brown, red) is kept but made even, so stains disappear.
-    Colour prints: white and black points are taken from the lightest and
-    darkest parts of the picture, which corrects the overall cast of a faded
-    print while keeping real colours (a red carpet stays red)."""
+    Colour prints: colours are kept as printed; only the brightness range
+    is stretched."""
     if is_monochrome(img):
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
         l, a, b = cv2.split(lab)
@@ -225,21 +224,14 @@ def fix_color(img: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, bool]
         out = cv2.cvtColor(cv2.merge([l2, a2, b2]), cv2.COLOR_LAB2BGR)
         return fix_exposure(out), True
 
-    f = img.astype(np.float32)
-    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    hi_t, lo_t = np.percentile(lum, (98.5, 1.0))
-    white = np.median(f[lum >= hi_t], axis=0)  # what should be white, per channel
-    black = np.median(f[lum <= lo_t], axis=0)
-    w = min(1.0, 0.85 * strength)
-    target_w = white.mean() * (1 - w) + 245 * w
-    target_b = black.mean() * (1 - w) + 10 * w
-    scale = (target_w - target_b) / np.maximum(white - black, 10)
-    out = (f - black) * scale + target_b
-    out = np.clip(out, 0, 255).astype(np.uint8)
-    # Faded dyes: give back a little saturation.
-    hsv = cv2.cvtColor(out, cv2.COLOR_BGR2HSV).astype(np.float32)
-    hsv[..., 1] = np.clip(hsv[..., 1] * (1 + 0.15 * strength), 0, 255)
-    out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    # Colour prints keep their colours as printed: the warm, soft look of
+    # old (often Soviet-era) colour paper is part of the photo. Only the
+    # brightness range is stretched.
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    w = min(1.0, strength)
+    l2 = cv2.addWeighted(_stretch(l, 0.3, 99.9), w, l, 1 - w, 0)
+    out = cv2.cvtColor(cv2.merge([l2, a, b]), cv2.COLOR_LAB2BGR)
     return fix_exposure(out), False
 
 

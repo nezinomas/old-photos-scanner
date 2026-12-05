@@ -54,16 +54,16 @@ def test_brown_toned_print_keeps_its_tone():
     assert enh.toning_strength(out) > 0.6 * enh.toning_strength(toned)
 
 
-def test_color_photo_cast_reduced():
+def test_color_photo_keeps_its_colours():
     img = _photo(3)
-    cast = np.clip(img.astype(int) * [0.7, 0.85, 1.0] + [0, 10, 40], 0, 255).astype(np.uint8)
-    assert not enh.is_monochrome(cast)
-    out, mono = enh.fix_color(cast)
+    warm = np.clip(img.astype(int) * [0.7, 0.85, 1.0] + [0, 10, 40], 0, 255).astype(np.uint8)
+    assert not enh.is_monochrome(warm)
+    out, mono = enh.fix_color(warm)
     assert not mono
-    def red_bias(x):
-        m = x.reshape(-1, 3).mean(0)
-        return m[2] - m[0]
-    assert red_bias(out) < red_bias(cast) * 0.8
+    def ab(x):
+        lab = cv2.cvtColor(x, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+        return lab[:, 1:].mean(0)
+    assert np.abs(ab(out) - ab(warm)).max() < 2
 
 
 def test_front_pipeline_runs_and_keeps_size():
