@@ -27,6 +27,40 @@ def detect_side(img: np.ndarray, dpi: float, sensitivity: float = 1.0,
     return Side(img, dpi, find_photos(img, dpi, min_size_in=min_size_in, sensitivity=sensitivity))
 
 
+def _fit(front: Side, back: Side, bed_w_in: float, mode: str) -> float:
+    """How badly the backs match the fronts (0 = perfect): size differences in
+    inches plus a penalty for every photo left without a partner."""
+    total = 0.0
+    for fi, bi, _ in pair(front.regions, front.dpi, back.regions, back.dpi, bed_w_in, mode):
+        if fi is None or bi is None:
+            total += 2.0
+            continue
+        f = front.regions[fi].in_inches(front.dpi)
+        b = back.regions[bi].in_inches(back.dpi)
+        fs, bs = sorted((f["width"], f["height"])), sorted((b["width"], b["height"]))
+        total += abs(fs[0] - bs[0]) + abs(fs[1] - bs[1])
+    return total
+
+
+def detect_backs(front: Side, img: np.ndarray, dpi: float, bed_w_in: float, mode: str,
+                 sensitivity: float = 1.0, min_size_in: float = 0.8) -> Side:
+    """Find the backs, using the fronts as a guide.
+
+    Plain white backs on the white scanner lid are hard to see, so if the backs
+    don't come out the same size as their fronts, detection is retried at
+    higher sensitivities and the result that matches the fronts best is kept.
+    """
+    best, best_fit = None, None
+    for factor in (1.0, 1.5, 2.0, 2.5):
+        side = detect_side(img, dpi, sensitivity * factor, min_size_in)
+        fit = _fit(front, side, bed_w_in, mode)
+        if best_fit is None or fit < best_fit - 0.05:
+            best, best_fit = side, fit
+        if best_fit < 0.15 * max(1, len(front.regions)):
+            break
+    return best
+
+
 def plan_pairs(front: Side, back: Side | None, bed_w_in: float, mode: str):
     if back is None:
         return [(i, None, None) for i in range(len(front.regions))]

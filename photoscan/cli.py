@@ -9,8 +9,8 @@ from pathlib import Path
 
 from .archive import Archive, default_archive_dir, read_image, write_image
 from . import enhance as enh
-from .pipeline import (Side, detect_side, enhance_archive, plan_pairs, preview_images,
-                       save_batch)
+from .pipeline import (Side, detect_backs, detect_side, enhance_archive, plan_pairs,
+                       preview_images, save_batch)
 
 STEPS = ("dust", "denoise", "color", "contrast", "sharpen", "rotate")
 
@@ -78,7 +78,7 @@ def cmd_scan(args) -> int:
     tmp = archive.root / "_current"
     tmp.mkdir(exist_ok=True)
 
-    def do_scan(label: str, dpi: int) -> Side | None:
+    def do_scan(label: str, dpi: int, front: Side | None = None) -> Side | None:
         print(f"  scanning {label} at {dpi} dpi ...", flush=True)
         t = time.time()
         try:
@@ -87,6 +87,9 @@ def cmd_scan(args) -> int:
             print(f"  ERROR: scan failed: {e}")
             return None
         print(f"  done in {time.time() - t:.0f}s, finding photos ...", flush=True)
+        if front is not None:
+            return detect_backs(front, img, dpi, bed_w, args.flip, args.sensitivity,
+                                args.min_size_cm / 2.54)
         return detect_side(img, dpi, args.sensitivity, args.min_size_cm / 2.54)
 
     with_backs = args.backs
@@ -141,7 +144,7 @@ def cmd_scan(args) -> int:
         if a == "q":
             break
         if a != "s":
-            back = do_scan("backs", args.back_dpi)
+            back = do_scan("backs", args.back_dpi, front)
             while True:
                 pairs = plan_pairs(front, back, bed_w, args.flip)
                 fp, bp = preview_images(front, back, pairs, archive.next_photo)
@@ -158,7 +161,7 @@ def cmd_scan(args) -> int:
                     print("    flipped in place and none touch each other, then rescan.")
                 a = _ask("  Enter = save, r = scan backs again, d = discard batch: ", "rd")
                 if a == "r":
-                    back = do_scan("backs", args.back_dpi) or back
+                    back = do_scan("backs", args.back_dpi, front) or back
                     continue
                 break
             if a == "d":
@@ -190,8 +193,10 @@ def cmd_process(args) -> int:
         if not bdpi:
             print("ERROR: back file has no dpi recorded; pass --back-dpi")
             return 2
-        back = detect_side(bimg, bdpi, args.sensitivity, args.min_size_cm / 2.54)
     bed_w = args.bed_width_cm / 2.54 if args.bed_width_cm else fimg.shape[1] / fdpi
+    if args.back:
+        back = detect_backs(front, bimg, bdpi, bed_w, args.flip, args.sensitivity,
+                            args.min_size_cm / 2.54)
     pairs = plan_pairs(front, back, bed_w, args.flip)
     print(f"Found {len(front.regions)} front(s)"
           + (f", {len(back.regions)} back(s): {_summary(pairs)}" if back else ""))

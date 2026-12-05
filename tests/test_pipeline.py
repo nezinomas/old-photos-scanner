@@ -160,3 +160,25 @@ def test_save_batch_makes_enhanced_copies(tmp_path):
     assert "contrast" in info["photos"][0]["front_enhance"]["steps"]
     # redo only photo 2
     assert enhance_archive(arch, opt, force=True, only={"0002"}, log=lambda *a: None) == 2
+
+
+def test_faint_backs_on_white_lid_are_found_using_fronts():
+    from photoscan.pipeline import detect_backs
+
+    dpi = 100
+    front = detect_side(make_scan(dpi, (15, 15, 15)), dpi)
+    # Backs: nearly white paper on a white lid, writing only in the lower half.
+    W, H = int(BED_W * dpi), int(11.7 * dpi)
+    scan = np.full((H, W, 3), 243, np.uint8)
+    for r in front.regions:
+        cv2.fillPoly(scan, [np.array(r.corners, np.int32)], (234, 238, 240))
+        x, y = int(r.cx - r.width / 3), int(r.cy + r.height / 8)
+        for k in range(3):
+            cv2.line(scan, (x, y + 25 * k), (x + int(r.width / 2), y + 25 * k), (150, 90, 60), 2)
+    back = detect_backs(front, scan, dpi, BED_W, "inplace")
+    pairs = plan_pairs(front, back, BED_W, "inplace")
+    assert all(f is not None and b is not None for f, b, _ in pairs)
+    for fi, bi, _ in pairs:
+        fw = sorted((front.regions[fi].width, front.regions[fi].height))
+        bw = sorted((back.regions[bi].width, back.regions[bi].height))
+        assert abs(fw[1] - bw[1]) / dpi < 0.3
