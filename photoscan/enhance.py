@@ -129,7 +129,19 @@ def is_monochrome(img: np.ndarray) -> bool:
     r = np.hypot(ra, rb)
     # A faded colour photo may be mostly beige, but some of it (a red carpet,
     # flowers) still differs clearly; stains and toning don't cover that much.
-    return float(np.percentile(r, 75)) < 5.0 and float((r > 12).mean()) < 0.03
+    if float(np.percentile(r, 75)) >= 5.0 or float((r > 12).mean()) >= 0.03:
+        return False
+    # Stains and toning shift colour in one direction (towards yellow, brown
+    # or red). Even a faded colour print (soft Soviet-era colours) still
+    # varies in more than one direction: sky blue next to red brick.
+    mid = (l > 50) & (l < 210)
+    if mid.sum() < 100:
+        return True
+    minor = float(np.sqrt(max(0.0, np.linalg.eigvalsh(np.cov(np.vstack([ra[mid], rb[mid]])))[0])))
+    return minor < MONO_SPREAD
+
+
+MONO_SPREAD = 1.7  # colour spread across the main direction; B&W prints stay below
 
 
 def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float,
