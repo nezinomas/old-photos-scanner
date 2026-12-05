@@ -60,7 +60,8 @@ Fronts get, in this order:
 3. **Noise reduction**: a light smoothing of film grain.
 4. **Colour and levels**: faded colour prints get their colour cast reduced.
    Black-and-white prints, including yellowed, toned or stained ones, become
-   neutral grey, which also takes out coloured stains.
+   neutral grey, which also takes out coloured stains. Washed-out or very
+   dark prints get their mid-tones brought back to a normal brightness.
 5. **Contrast**: a little more contrast in the mid-tones; highlights don't burn out.
 6. **Sharpening**: light.
 7. **Upright**: if faces are found turned sideways or upside down, the photo is

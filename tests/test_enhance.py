@@ -132,3 +132,13 @@ def test_glare_glints_removed_eye_light_kept():
     assert (img[mask][:, 0] > 150).sum() > 500
     assert (out[mask][:, 0] > 150).sum() < 50
     assert out[200, 200, 0] > 200
+
+
+def test_faded_print_mid_tones_darkened_normal_left_alone():
+    t = np.linspace(0, 1, 900, dtype=np.float32)
+    faded = np.tile((60 + 190 * t ** 0.3)[None, :, None], (300, 1, 3)).astype(np.uint8)
+    out = enh.fix_exposure(faded)
+    assert np.median(out) < np.median(faded) - 10
+    assert out.max() >= faded.max() - 6  # whites stay white
+    normal = np.tile((255 * t)[None, :, None], (300, 1, 3)).astype(np.uint8)
+    assert np.array_equal(enh.fix_exposure(normal), normal)
