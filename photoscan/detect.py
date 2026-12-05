@@ -69,7 +69,7 @@ def find_photos(
     img: np.ndarray,
     dpi: float,
     min_size_in: float = 0.8,
-    sensitivity: float = 1.0,
+    sensitivity: float = 1.5,
     pad_in: float = 0.02,
     return_mask: bool = False,
 ):

@@ -263,8 +263,9 @@ def build_parser() -> argparse.ArgumentParser:
     def common(sp):
         sp.add_argument("--flip", choices=["inplace", "mirror"], default="inplace",
                         help="how photos are turned over between scans (default: inplace)")
-        sp.add_argument("--sensitivity", type=float, default=1.0,
-                        help="raise (e.g. 1.5) if photos are missed, lower if dust is found")
+        sp.add_argument("--sensitivity", type=float, default=1.5,
+                        help="raise (e.g. 2) if photo edges are missed, lower (e.g. 1) "
+                             "if dust is found (default 1.5)")
         sp.add_argument("--min-size-cm", type=float, default=2.0,
                         help="ignore things smaller than this (default 2 cm)")
         sp.add_argument("--format", choices=[".jpg", ".png", ".tif"], default=".jpg",

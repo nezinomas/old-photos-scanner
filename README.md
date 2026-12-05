@@ -129,7 +129,8 @@ Useful options for `scan`:
 
 - `--front-dpi 600 --back-dpi 400`: scan resolution.
 - `--fronts-only`: start in "fronts only" mode.
-- `--sensitivity 1.5`: if photos are missed. Use `0.7` if dust is picked up.
+- `--sensitivity 2`: if photos or white borders are missed (default 1.5).
+  Use `1` if dust is picked up.
 - `--format .png` or `.tif`: lossless cut-out photos instead of JPEG.
 - `--flip mirror`: if you turn the whole group over at once instead of each
   photo where it lies.

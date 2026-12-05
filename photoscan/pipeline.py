@@ -22,7 +22,7 @@ class Side:
     regions: list[Region] = field(default_factory=list)
 
 
-def detect_side(img: np.ndarray, dpi: float, sensitivity: float = 1.0,
+def detect_side(img: np.ndarray, dpi: float, sensitivity: float = 1.5,
                 min_size_in: float = 0.8) -> Side:
     return Side(img, dpi, find_photos(img, dpi, min_size_in=min_size_in, sensitivity=sensitivity))
 
@@ -43,7 +43,7 @@ def _fit(front: Side, back: Side, bed_w_in: float, mode: str) -> float:
 
 
 def detect_backs(front: Side, img: np.ndarray, dpi: float, bed_w_in: float, mode: str,
-                 sensitivity: float = 1.0, min_size_in: float = 0.8) -> Side:
+                 sensitivity: float = 1.5, min_size_in: float = 0.8) -> Side:
     """Find the backs, using the fronts as a guide.
 
     Plain white backs on the white scanner lid are hard to see, so if the backs
@@ -51,7 +51,7 @@ def detect_backs(front: Side, img: np.ndarray, dpi: float, bed_w_in: float, mode
     higher sensitivities and the result that matches the fronts best is kept.
     """
     best, best_fit = None, None
-    for factor in (1.0, 1.5, 2.0, 2.5):
+    for factor in (1.0, 1.4, 1.8):
         side = detect_side(img, dpi, sensitivity * factor, min_size_in)
         fit = _fit(front, side, bed_w_in, mode)
         if best_fit is None or fit < best_fit - 0.05:
