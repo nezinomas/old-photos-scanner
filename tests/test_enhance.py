@@ -161,3 +161,12 @@ def test_back_paper_tint_removed_ink_colour_kept():
     lab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB).astype(int)
     paper = lab[20:60, 20:200]
     assert np.abs(paper[..., 1:] - 128).mean() < 3
+
+
+def test_sunny_print_with_real_shadows_only_darkened_a_little():
+    # Bright scene (median light) but a third of it is dark: not washed out.
+    t = np.linspace(0, 1, 900, dtype=np.float32)
+    sunny = np.tile(np.where(t < 0.3, 40 + 100 * t, 200 + 40 * t)[None, :, None], (300, 1, 3)).astype(np.uint8)
+    out = enh.fix_exposure(sunny)
+    dark = sunny[:, :200]
+    assert np.median(out[:, :200]) > np.median(dark) * 0.75  # shadows not crushed (was ~0.3)

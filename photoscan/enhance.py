@@ -151,8 +151,14 @@ def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float,
     lo, hi = np.percentile(ch, (lo_pct, hi_pct))
     if hi - lo < 10:
         return ch
+    # Halve the distance to black rather than force it: a soft old print
+    # whose darkest tone is a deep grey would look harsh with crushed blacks.
+    lo_to = max(lo_to, float(lo) * 0.5)
     out = lo_to + (ch.astype(np.float32) - lo) * ((hi_to - lo_to) / (hi - lo))
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+MAX_DARKEN = 1.15  # strongest gamma used to darken a too-bright print
 
 
 def fix_exposure(img: np.ndarray, lo: float = 0.35, hi: float = 0.68) -> np.ndarray:
@@ -164,7 +170,13 @@ def fix_exposure(img: np.ndarray, lo: float = 0.35, hi: float = 0.68) -> np.ndar
     if lo <= med <= hi or med <= 0.02 or med >= 0.98:
         return img
     target = hi if med > hi else lo
-    gamma = float(np.clip(np.log(target) / np.log(med), 0.6, 1.8))
+    # Brighten dark prints freely. Darken only a little when the print has
+    # real shadows: then a bright median is a sunny scene, not a fault, and
+    # darkening crushes the shadows (faces go dark and blotchy). A print with
+    # hardly any shadow left (a quarter of it light grey) is washed out.
+    washed_out = float(np.percentile(l, 25)) / 255.0 > 0.5
+    gamma = float(np.clip(np.log(target) / np.log(med), 0.6,
+                          1.4 if washed_out else MAX_DARKEN))
     t = np.arange(256, dtype=np.float32) / 255.0
     lut = np.clip((t ** gamma) * 255, 0, 255).astype(np.uint8)
     return cv2.cvtColor(cv2.merge([cv2.LUT(l, lut), a, b]), cv2.COLOR_LAB2BGR)
