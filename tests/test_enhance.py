@@ -1,0 +1,101 @@
+"""Tests for the automatic touch-up (no scanner or face model needed)."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from photoscan import enhance as enh
+
+DPI = 300
+
+
+def _photo(seed=1, w=900, h=600):
+    rng = np.random.default_rng(seed)
+    small = rng.integers(30, 220, size=(5, 5, 3), dtype=np.uint8)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
+
+
+def test_dust_specks_are_removed():
+    img = np.full((600, 900, 3), 128, np.uint8)
+    rng = np.random.default_rng(0)
+    pts = [(int(x), int(y)) for x, y in zip(rng.integers(20, 880, 40), rng.integers(20, 580, 40))]
+    dirty = img.copy()
+    for i, p in enumerate(pts):
+        cv2.circle(dirty, p, 1, (250, 250, 250) if i % 2 else (10, 10, 10), -1)
+    clean, n = enh.remove_dust(dirty, DPI)
+    assert n >= 35
+    assert np.abs(clean.astype(int) - img).max() < 40
+
+
+def test_dust_keeps_large_detail():
+    img = np.full((600, 900, 3), 128, np.uint8)
+    cv2.circle(img, (450, 300), 40, (20, 20, 20), -1)  # an eye-sized/bigger dark area
+    cv2.line(img, (100, 100), (800, 120), (240, 240, 240), 2)  # a long thin line
+    out, _ = enh.remove_dust(img, DPI)
+    assert out[300, 450, 0] < 40 and out[110, 450, 0] > 200
+
+
+def test_bw_print_loses_yellow_tint():
+    gray = cv2.cvtColor(_photo(), cv2.COLOR_BGR2GRAY)
+    tinted = cv2.merge([(gray * 0.80).astype(np.uint8), (gray * 0.95).astype(np.uint8), gray])
+    assert enh.is_monochrome(tinted)
+    out, mono = enh.fix_color(tinted)
+    assert mono
+    b, g, r = cv2.split(out.astype(int))
+    assert np.abs(b - r).max() == 0
+
+
+def test_color_photo_cast_reduced():
+    img = _photo(3)
+    cast = np.clip(img.astype(int) * [0.7, 0.85, 1.0] + [0, 10, 40], 0, 255).astype(np.uint8)
+    assert not enh.is_monochrome(cast)
+    out, mono = enh.fix_color(cast)
+    assert not mono
+    def red_bias(x):
+        m = x.reshape(-1, 3).mean(0)
+        return m[2] - m[0]
+    assert red_bias(out) < red_bias(cast) * 0.6
+
+
+def test_front_pipeline_runs_and_keeps_size():
+    img = _photo(5, 1200, 800)
+    res = enh.enhance_front(img, DPI, enh.Options())
+    assert res.image.shape == img.shape and res.rotation == 0
+    assert "sharpen" in res.steps and "denoise" in res.steps
+
+
+class FakeDetector:
+    """Pretends faces are only found when the image is wider than tall."""
+    def faces(self, img):
+        return [0.9, 0.9] if img.shape[1] > img.shape[0] else []
+
+
+def test_upright_by_faces():
+    tall = np.zeros((900, 600, 3), np.uint8)
+    assert enh.upright_by_faces(tall, FakeDetector()) == 90
+    wide = np.zeros((600, 900, 3), np.uint8)
+    assert enh.upright_by_faces(wide, FakeDetector()) == 0
+    assert enh.upright_by_faces(tall, None) == 0
+
+
+def _handwriting(w=900, h=600):
+    img = np.full((h, w, 3), (215, 225, 230), np.uint8)
+    rng = np.random.default_rng(2)
+    for y in range(100, h - 100, 60):
+        x = 80
+        while x < w - 150:
+            ww = int(rng.integers(30, 90))
+            cv2.putText(img, "abc"[: max(1, ww // 30)], (x, y), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX,
+                        1.2, (90, 70, 50), 2)
+            x += ww + 25
+    return img
+
+
+def test_back_text_direction():
+    back = _handwriting()
+    assert not enh.text_lines_vertical(back)
+    assert enh.text_lines_vertical(cv2.rotate(back, cv2.ROTATE_90_CLOCKWISE))
+    blank = np.full((600, 900, 3), 225, np.uint8)
+    assert not enh.text_lines_vertical(blank)
+    res = enh.enhance_back(cv2.rotate(back, cv2.ROTATE_90_CLOCKWISE), DPI)
+    assert res.rotation == 90 and res.image.shape[1] > res.image.shape[0]
