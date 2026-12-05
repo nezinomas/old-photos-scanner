@@ -253,3 +253,23 @@ def test_photos_lying_too_close_are_split_but_torn_photo_is_not():
     scan[650:900, 550:700] = 243  # a corner torn off
     regions = find_photos(scan, dpi)
     assert len(regions) == 1
+
+
+def test_redo_gives_extra_photo_a_new_number(tmp_path):
+    from photoscan.pipeline import redo_batch
+
+    dpi = 100
+    arch = Archive(tmp_path / "archive")
+    scan = make_scan(dpi, (15, 15, 15))
+    front = detect_side(scan, dpi)
+    # pretend the first save only found 3 of the 4 photos
+    pairs = plan_pairs(front, None, BED_W, "inplace")[:3]
+    save_batch(arch, front, None, pairs, BED_W, "inplace", log=lambda *a: None)
+    front2 = detect_side(make_scan(dpi, (15, 15, 15), seed=7), dpi)
+    save_batch(arch, front2, None, plan_pairs(front2, None, BED_W, "inplace"), BED_W,
+               "inplace", log=lambda *a: None)  # batch 2: photos 0004-0007
+    rows = redo_batch(arch, 1, log=lambda *a: None)
+    assert [r["id"] for r in rows] == ["0001", "0002", "0003", "0008"]
+    assert Archive(tmp_path / "archive").next_photo == 9
+    with open(arch.manifest, encoding="utf-8-sig") as f:
+        assert [r["id"] for r in csv.DictReader(f)][-1] == "0008"
