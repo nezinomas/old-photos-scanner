@@ -199,6 +199,11 @@ def flatten_paper(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndar
     flat = l.astype(np.float32) / np.maximum(bg.astype(np.float32), 1) * 245
     flat = 255 - (255 - flat) * (1 + 0.6 * strength)
     l = np.clip(flat, 0, 255).astype(np.uint8)
+    # Take the yellow/brown tint out of the paper but keep the ink's colour:
+    # the lighter a pixel, the more of its colour is removed.
+    keep = np.clip((235.0 - flat) / 60.0, 0.15, 1.0)
+    a = (128 + (a.astype(np.float32) - 128) * keep).astype(np.uint8)
+    b = (128 + (b.astype(np.float32) - 128) * keep).astype(np.uint8)
     return cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
 
 
@@ -347,9 +352,9 @@ def enhance_back(img: np.ndarray, dpi: float, opt: Options = Options()) -> Resul
         r.image = sharpen(r.image, dpi, 0.25 * opt.strength)
         r.steps.append("sharpen")
     if opt.rotate and text_lines_vertical(r.image):
-        # Direction of writing can't be told without reading it; most people
-        # write on a sideways photo with its top to the left, hence clockwise.
-        r.rotation = 90
-        r.image = rotate(r.image, 90)
-        r.steps.append("rotate:90")
+        # Which way the writing runs can't be told without reading it. On the
+        # family's photos it usually runs bottom-to-top, so turn anticlockwise.
+        r.rotation = 270
+        r.image = rotate(r.image, 270)
+        r.steps.append("rotate:270")
     return r
