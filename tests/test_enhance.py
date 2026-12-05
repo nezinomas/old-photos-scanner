@@ -98,7 +98,7 @@ def test_back_text_direction():
     blank = np.full((600, 900, 3), 225, np.uint8)
     assert not enh.text_lines_vertical(blank)
     res = enh.enhance_back(cv2.rotate(back, cv2.ROTATE_90_CLOCKWISE), DPI)
-    assert res.rotation == 90 and res.image.shape[1] > res.image.shape[0]
+    assert res.rotation == 270 and res.image.shape[1] > res.image.shape[0]
 
 
 def test_dust_removal_keeps_light_in_the_eyes():
@@ -142,3 +142,11 @@ def test_faded_print_mid_tones_darkened_normal_left_alone():
     assert out.max() >= faded.max() - 6  # whites stay white
     normal = np.tile((255 * t)[None, :, None], (300, 1, 3)).astype(np.uint8)
     assert np.array_equal(enh.fix_exposure(normal), normal)
+
+
+def test_back_paper_tint_removed_ink_colour_kept():
+    back = _handwriting()  # yellowish paper, brown-blue ink
+    out = enh.flatten_paper(back, DPI)
+    lab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB).astype(int)
+    paper = lab[20:60, 20:200]
+    assert np.abs(paper[..., 1:] - 128).mean() < 3

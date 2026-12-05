@@ -68,10 +68,12 @@ Fronts get, in this order:
    turned so they're upright. The face detection model (about 230 KB) is
    downloaded once into `models\` the first time.
 
-Backs get dust removal, the paper evened out to near white and the writing
-darkened so faded pencil and ink read better, and light sharpening. If the lines of writing run up and down, the
-back is turned a quarter turn clockwise. It can't tell left from right
-without reading the text, so a few may end up upside down.
+Backs get dust removal, the paper evened out to near white (stains and
+yellowing taken out, the ink keeps its colour) and the writing darkened so
+faded pencil and ink read better, and light sharpening. If the lines of
+writing run up and down, the back is turned a quarter turn anticlockwise. It
+can't tell which way the writing goes without reading it, so a few may end up
+upside down.
 
 Options (for `scan`, `process` and `enhance`):
 
