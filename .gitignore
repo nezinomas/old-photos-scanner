@@ -4,3 +4,4 @@ __pycache__/
 archive/
 scanner.ini
 test_scan_*.png
+models/
