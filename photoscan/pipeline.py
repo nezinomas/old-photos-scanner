@@ -221,9 +221,12 @@ def save_batch(
 
 def redo_batch(archive: Archive, batch_no: int, sensitivity: float = 1.5,
                min_size_in: float = 0.8, photo_ext: str = ".jpg",
-               enhance: "enh.Options | None" = None, log=print) -> list[dict]:
+               enhance: "enh.Options | None" = None, log=print,
+               allow_fewer: bool = False) -> list[dict]:
     """Cut a saved batch out again from its original scans (e.g. after a
-    better detection), keeping the same photo numbers."""
+    better detection), keeping the same photo numbers. If it now gives fewer
+    photos (one photo had been cut in pieces), allow_fewer drops the
+    numbers left over."""
     bdir = archive.batch_dir(batch_no)
     old = json.loads((bdir / "batch.json").read_text(encoding="utf-8"))
     fimg, _ = read_image(bdir / old["front"]["file"])
@@ -235,18 +238,23 @@ def redo_batch(archive: Archive, batch_no: int, sensitivity: float = 1.5,
         back = detect_backs(front, bimg, old["back"]["dpi"], bed_w, mode, sensitivity, min_size_in)
         front = refine_fronts(front, back, bed_w, mode, sensitivity, min_size_in)
     pairs = plan_pairs(front, back, bed_w, mode)
-    if len(pairs) < len(old["photos"]):
+    if len(pairs) < len(old["photos"]) and not allow_fewer:
         raise ValueError(f"batch {batch_no} now gives {len(pairs)} photos instead of "
-                         f"{len(old['photos'])}; nothing changed. Try another "
-                         f"--sensitivity, or scan it again")
+                         f"{len(old['photos'])}; nothing changed. If a photo had been "
+                         f"cut in pieces, run redo again with --fewer")
     for p in old["photos"]:  # remove the old cut-outs (names may change, e.g. a lost back)
         for side in ("front", "back"):
             if side in p:
                 for folder in (archive.photos, archive.enhanced):
                     (folder / p[side]["file"]).unlink(missing_ok=True)
-    return save_batch(archive, front, back, pairs, bed_w, mode, photo_ext=photo_ext,
+    rows = save_batch(archive, front, back, pairs, bed_w, mode, photo_ext=photo_ext,
                       source=old.get("source", "scanner"), log=log, enhance=enhance,
                       redo=old)
+    dropped = [p["id"] for p in old["photos"][len(pairs):]]
+    if dropped:
+        archive.drop_photos(dropped)
+        log(f"Batch {batch_no}: removed {', '.join(dropped)} (year/notes typed there are gone)")
+    return rows
 
 
 def enhance_one(archive: Archive, name: str, img: np.ndarray, dpi: float, side: str,

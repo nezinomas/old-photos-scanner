@@ -156,6 +156,24 @@ class Archive:
             w.writerows(existing)
         os.replace(tmp, self.manifest)
 
+    def drop_photos(self, ids: list[str]) -> None:
+        """Remove photos from the manifest (after a redo found fewer photos).
+        If they were the last numbers given out, those numbers are reused."""
+        with open(self.manifest, newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            fields = list(reader.fieldnames or MANIFEST_FIELDS)
+            kept = [r for r in reader if r["id"] not in set(ids)]
+        tmp = self.manifest.with_suffix(".tmp")
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(kept)
+        os.replace(tmp, self.manifest)
+        top = max((int(r["id"]) for r in kept), default=0)
+        if all(int(i) > top for i in ids) and self.next_photo == max(int(i) for i in ids) + 1:
+            self.state["next_photo"] = top + 1
+            self._save_state()
+
     def use_photo_numbers(self, n: int) -> None:
         self.state["next_photo"] = self.next_photo + n
         self._save_state()
