@@ -61,7 +61,9 @@ def test_front_pipeline_runs_and_keeps_size():
     img = _photo(5, 1200, 800)
     res = enh.enhance_front(img, DPI, enh.Options())
     assert res.image.shape == img.shape and res.rotation == 0
-    assert "sharpen" in res.steps and "denoise" in res.steps
+    assert "sharpen" in res.steps and "denoise" not in res.steps
+    res = enh.enhance_front(img, DPI, enh.Options(denoise=True))
+    assert "denoise" in res.steps
 
 
 class FakeDetector:

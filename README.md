@@ -57,7 +57,8 @@ Fronts get, in this order:
    removed; the light in people's eyes is kept.
 2. **Dust and spot removal**: small specks from the glass and small white
    flecks are filled in. Tears and big scratches are left alone.
-3. **Noise reduction**: a light smoothing of film grain.
+3. **Noise reduction**: smoothing of film grain. **Off by default**, because
+   it makes soft or blurry photos look waxy. Turn it on with `--with denoise`.
 4. **Colour and levels**: faded colour prints get their colour cast reduced.
    Black-and-white prints, including yellowed, toned or stained ones, become
    neutral grey, which also takes out coloured stains. Washed-out or very
@@ -80,6 +81,7 @@ Options (for `scan`, `process` and `enhance`):
 - `--strength 0.5` gentler, `--strength 1.5` stronger.
 - `--skip denoise,rotate` leaves out steps. The steps are `glare`, `dust`, `denoise`,
   `color`, `contrast`, `sharpen` and `rotate`.
+- `--with denoise` turns on noise reduction.
 - `--no-enhance`: no touched-up copies at all.
 
 To redo the copies with other settings, for example all of them a bit
