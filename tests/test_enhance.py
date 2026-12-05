@@ -99,3 +99,20 @@ def test_back_text_direction():
     assert not enh.text_lines_vertical(blank)
     res = enh.enhance_back(cv2.rotate(back, cv2.ROTATE_90_CLOCKWISE), DPI)
     assert res.rotation == 90 and res.image.shape[1] > res.image.shape[0]
+
+
+def test_dust_removal_keeps_light_in_the_eyes():
+    img = np.full((600, 900, 3), 200, np.uint8)
+    cv2.circle(img, (450, 300), 25, (60, 60, 60), -1)  # iris
+    cv2.circle(img, (450, 300), 10, (15, 15, 15), -1)  # pupil
+    cv2.circle(img, (455, 295), 2, (250, 250, 250), -1)  # catchlight
+    out, _ = enh.remove_dust(img, DPI)
+    assert out[295, 455, 0] > 200
+
+
+def test_back_paper_is_evened_out():
+    back = _handwriting()
+    back[:, :450] = (back[:, :450].astype(int) - 25).clip(0, 255).astype(np.uint8)  # stain
+    out = enh.flatten_paper(back, DPI)
+    paper = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)[20:60]
+    assert abs(int(paper[:, :400].mean()) - int(paper[:, 500:].mean())) < 6
