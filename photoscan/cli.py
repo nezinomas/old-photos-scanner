@@ -249,7 +249,8 @@ def cmd_redo(args) -> int:
     for n in args.batches:
         try:
             rows = redo_batch(archive, int(n), args.sensitivity, args.min_size_cm / 2.54,
-                              args.format, _enhance_options(args))
+                              args.format, _enhance_options(args),
+                              allow_fewer=args.fewer)
         except (OSError, ValueError, KeyError) as e:
             print(f"Batch {n}: {e}")
             rc = 1
@@ -337,6 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     rd = sub.add_parser("redo", help="cut saved batches out again from their original scans")
     rd.add_argument("batches", nargs="+", help="batch numbers (see raw\\batch_NNNN)")
+    rd.add_argument("--fewer", action="store_true",
+                    help="accept fewer photos than before (one had been cut in pieces)")
     common(rd)
     rd.set_defaults(func=cmd_redo)
 

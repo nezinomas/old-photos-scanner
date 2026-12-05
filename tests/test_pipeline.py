@@ -273,3 +273,25 @@ def test_redo_gives_extra_photo_a_new_number(tmp_path):
     assert Archive(tmp_path / "archive").next_photo == 9
     with open(arch.manifest, encoding="utf-8-sig") as f:
         assert [r["id"] for r in csv.DictReader(f)][-1] == "0008"
+
+
+def test_redo_with_fewer_photos_drops_leftover_numbers(tmp_path):
+    from photoscan.pipeline import redo_batch
+
+    dpi = 100
+    arch = Archive(tmp_path / "archive")
+    scan = make_scan(dpi, (15, 15, 15))
+    front = detect_side(scan, dpi)
+    pairs = plan_pairs(front, None, BED_W, "inplace")
+    # pretend the first save cut one photo into two: same photo saved twice
+    save_batch(arch, front, None, pairs + pairs[:1], BED_W, "inplace", log=lambda *a: None)
+    assert Archive(tmp_path / "archive").next_photo == 6
+    with pytest.raises(ValueError):
+        redo_batch(arch, 1, log=lambda *a: None)
+    rows = redo_batch(arch, 1, log=lambda *a: None, allow_fewer=True)
+    assert [r["id"] for r in rows] == ["0001", "0002", "0003", "0004"]
+    arch2 = Archive(tmp_path / "archive")
+    assert arch2.next_photo == 5  # 0005 is given out again
+    with open(arch.manifest, encoding="utf-8-sig") as f:
+        assert [r["id"] for r in csv.DictReader(f)] == ["0001", "0002", "0003", "0004"]
+    assert not (arch.photos / "0005_front.jpg").exists()
