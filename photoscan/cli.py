@@ -1,0 +1,270 @@
+"""Command line: `python -m photoscan [scan|process|devices|info]`."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+from .archive import Archive, default_archive_dir, read_image, write_image
+from .pipeline import Side, detect_side, plan_pairs, preview_images, save_batch
+
+
+def _open(path: Path) -> None:
+    """Show a file in the default viewer (Windows), quietly ignore elsewhere."""
+    try:
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+    except OSError:
+        pass
+
+
+def _ask(prompt: str, choices: str) -> str:
+    """Ask until the answer is Enter ('') or one of `choices`."""
+    while True:
+        try:
+            a = input(prompt).strip().lower()
+        except EOFError:
+            return "q"
+        if a == "" or (a and a[0] in choices):
+            return a[:1]
+        print(f"  Please press Enter or one of: {', '.join(choices)}")
+
+
+def _summary(pairs) -> str:
+    ok = sum(1 for f, b, _ in pairs if f is not None and b is not None)
+    nf = sum(1 for f, b, _ in pairs if f is not None and b is None)
+    nb = sum(1 for f, b, _ in pairs if f is None)
+    s = f"{ok} paired"
+    if nf:
+        s += f", {nf} front(s) without a back"
+    if nb:
+        s += f", {nb} back(s) without a front"
+    return s
+
+
+def cmd_scan(args) -> int:
+    from .wia import Scanner, ScannerError
+
+    archive = Archive(args.archive)
+    print(f"Archive folder: {archive.root}")
+    try:
+        scanner = Scanner(args.device)
+    except ScannerError as e:
+        print(f"ERROR: {e}")
+        return 2
+    except Exception as e:
+        print(f"ERROR talking to the scanner: {e}")
+        return 2
+    bed_w = scanner.bed_w_in
+    print(f"Scanner bed: {bed_w * 2.54:.1f} x {scanner.bed_h_in * 2.54:.1f} cm")
+    print(f"Fronts at {args.front_dpi} dpi, backs at {args.back_dpi} dpi, flip mode: {args.flip}")
+    tmp = archive.root / "_current"
+    tmp.mkdir(exist_ok=True)
+
+    def do_scan(label: str, dpi: int) -> Side | None:
+        print(f"  scanning {label} at {dpi} dpi ...", flush=True)
+        t = time.time()
+        try:
+            img = scanner.scan(dpi)
+        except Exception as e:
+            print(f"  ERROR: scan failed: {e}")
+            return None
+        print(f"  done in {time.time() - t:.0f}s, finding photos ...", flush=True)
+        return detect_side(img, dpi, args.sensitivity, args.min_size_cm / 2.54)
+
+    with_backs = args.backs
+    while True:
+        print()
+        print("=" * 64)
+        print(f"Batch {archive.next_batch}  (next photo number {archive.next_photo:04d})")
+        print("Lay photos FACE DOWN on the glass, about 1 cm apart and 1 cm from")
+        print("the edges. Cover them with the black sheet, close the lid.")
+        while True:
+            kind = ("WITH BACKS (writing on the back, backs get scanned too)" if with_backs
+                    else "FRONTS ONLY (nothing written on the backs)")
+            print(f"Batch type: {kind}")
+            a = _ask("Press Enter to scan the FRONTS, t = switch batch type, q = quit: ", "tq")
+            if a == "t":
+                with_backs = not with_backs
+                continue
+            break
+        if a == "q":
+            break
+
+        front = do_scan("fronts", args.front_dpi)
+        if front is None:
+            continue
+        while True:
+            fp, _ = preview_images(front, None, [(i, None, None) for i in range(len(front.regions))],
+                                   archive.next_photo)
+            write_image(tmp / "front_preview.jpg", fp, quality=80)
+            if args.preview:
+                _open(tmp / "front_preview.jpg")
+            print(f"  found {len(front.regions)} photo(s). Preview: {tmp / 'front_preview.jpg'}")
+            a = _ask("  Enter = looks right, r = scan fronts again, q = quit: ", "rq")
+            if a == "r":
+                front = do_scan("fronts", args.front_dpi) or front
+                continue
+            break
+        if a == "q":
+            break
+
+        back = None
+        if not with_backs:
+            pairs = plan_pairs(front, None, bed_w, args.flip)
+            rows = save_batch(archive, front, None, pairs, bed_w, args.flip,
+                              photo_ext=args.format, source="scanner")
+            print("  saved photos " + ", ".join(r["id"] for r in rows) + " (fronts only)")
+            continue
+        print()
+        print("Now turn each photo over WHERE IT LIES (flip it left to right, like a")
+        print("page), so its back faces the glass. Cover with the black sheet again.")
+        a = _ask("Press Enter to scan the BACKS, s = skip backs for this batch, q = quit: ", "sq")
+        if a == "q":
+            break
+        if a != "s":
+            back = do_scan("backs", args.back_dpi)
+            while True:
+                pairs = plan_pairs(front, back, bed_w, args.flip)
+                fp, bp = preview_images(front, back, pairs, archive.next_photo)
+                if bp is not None:
+                    write_image(tmp / "back_preview.jpg", bp, quality=80)
+                    if args.preview:
+                        _open(tmp / "back_preview.jpg")
+                if back is None:
+                    print("  the backs could not be scanned")
+                else:
+                    print(f"  {_summary(pairs)}. Preview: {tmp / 'back_preview.jpg'}")
+                if any(f is None or b is None for f, b, _ in pairs):
+                    print("  ! Not every photo found its pair. Check that each photo was")
+                    print("    flipped in place and none touch each other, then rescan.")
+                a = _ask("  Enter = save, r = scan backs again, d = discard batch: ", "rd")
+                if a == "r":
+                    back = do_scan("backs", args.back_dpi) or back
+                    continue
+                break
+            if a == "d":
+                print("  batch discarded")
+                continue
+        pairs = plan_pairs(front, back, bed_w, args.flip)
+        rows = save_batch(archive, front, back, pairs, bed_w, args.flip,
+                          photo_ext=args.format, source="scanner")
+        ids = ", ".join(r["id"] for r in rows)
+        print(f"  saved photos {ids}")
+    print("Bye. Your scans are in", archive.root)
+    return 0
+
+
+def cmd_process(args) -> int:
+    """Use scans made with another program (e.g. Canon's own software)."""
+    archive = Archive(args.archive)
+    fimg, fdpi = read_image(Path(args.front))
+    fdpi = args.front_dpi or fdpi
+    if not fdpi:
+        print("ERROR: front file has no dpi recorded; pass --front-dpi")
+        return 2
+    front = detect_side(fimg, fdpi, args.sensitivity, args.min_size_cm / 2.54)
+    back = None
+    if args.back:
+        bimg, bdpi = read_image(Path(args.back))
+        bdpi = args.back_dpi or bdpi
+        if not bdpi:
+            print("ERROR: back file has no dpi recorded; pass --back-dpi")
+            return 2
+        back = detect_side(bimg, bdpi, args.sensitivity, args.min_size_cm / 2.54)
+    bed_w = args.bed_width_cm / 2.54 if args.bed_width_cm else fimg.shape[1] / fdpi
+    pairs = plan_pairs(front, back, bed_w, args.flip)
+    print(f"Found {len(front.regions)} front(s)"
+          + (f", {len(back.regions)} back(s): {_summary(pairs)}" if back else ""))
+    if args.dry_run:
+        out = Path(args.dry_run)
+        out.mkdir(parents=True, exist_ok=True)
+        fp, bp = preview_images(front, back, pairs, archive.next_photo)
+        write_image(out / "front_preview.jpg", fp, quality=85)
+        if bp is not None:
+            write_image(out / "back_preview.jpg", bp, quality=85)
+        print(f"Dry run: previews written to {out}, nothing saved to the archive")
+        return 0
+    rows = save_batch(archive, front, back, pairs, bed_w, args.flip,
+                      photo_ext=args.format, source=f"files: {args.front}, {args.back}")
+    print("Saved photos " + ", ".join(r["id"] for r in rows) + f" in {archive.photos}")
+    return 0
+
+
+def cmd_devices(args) -> int:
+    from .wia import list_scanners
+
+    found = list_scanners()
+    if not found:
+        print("No WIA scanners found.")
+        return 1
+    for s in found:
+        print(f"{s['name']}\n    id: {s['id']}")
+    return 0
+
+
+def cmd_info(args) -> int:
+    from .wia import describe
+
+    print(describe(args.device))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="photoscan", description=__doc__)
+    p.add_argument("--archive", type=Path, default=default_archive_dir(),
+                   help="archive folder (default: %(default)s, or PHOTOSCAN_ARCHIVE)")
+    sub = p.add_subparsers(dest="cmd")
+
+    def common(sp):
+        sp.add_argument("--flip", choices=["inplace", "mirror"], default="inplace",
+                        help="how photos are turned over between scans (default: inplace)")
+        sp.add_argument("--sensitivity", type=float, default=1.0,
+                        help="raise (e.g. 1.5) if photos are missed, lower if dust is found")
+        sp.add_argument("--min-size-cm", type=float, default=2.0,
+                        help="ignore things smaller than this (default 2 cm)")
+        sp.add_argument("--format", choices=[".jpg", ".png", ".tif"], default=".jpg",
+                        help="file type for cut-out photos (default .jpg, quality 95)")
+
+    s = sub.add_parser("scan", help="interactive scanning (default)")
+    s.add_argument("--front-dpi", type=int, default=600)
+    s.add_argument("--back-dpi", type=int, default=400)
+    s.add_argument("--fronts-only", dest="backs", action="store_false",
+                   help="start with fronts-only batches (switch any time with t)")
+    s.add_argument("--device", help="WIA device id (see 'devices'); default: first scanner")
+    s.add_argument("--no-preview", dest="preview", action="store_false",
+                   help="don't open preview pictures automatically")
+    common(s)
+    s.set_defaults(func=cmd_scan)
+
+    pr = sub.add_parser("process", help="split and pair scans made with another program")
+    pr.add_argument("front")
+    pr.add_argument("back", nargs="?")
+    pr.add_argument("--front-dpi", type=float)
+    pr.add_argument("--back-dpi", type=float)
+    pr.add_argument("--bed-width-cm", type=float,
+                    help="only for --flip mirror when the scan is not the full bed width")
+    pr.add_argument("--dry-run", metavar="DIR", help="only write previews to DIR")
+    common(pr)
+    pr.set_defaults(func=cmd_process)
+
+    d = sub.add_parser("devices", help="list scanners")
+    d.set_defaults(func=cmd_devices)
+    i = sub.add_parser("info", help="show scanner properties (troubleshooting)")
+    i.add_argument("--device")
+    i.set_defaults(func=cmd_info)
+    return p
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not any(a in ("scan", "process", "devices", "info", "-h", "--help") for a in argv):
+        i = 0  # put "scan" after the global --archive option, if given
+        while i < len(argv) and argv[i].startswith("--archive"):
+            i += 1 if "=" in argv[i] else 2
+        argv.insert(i, "scan")
+    args = parser.parse_args(argv)
+    return args.func(args)
