@@ -227,13 +227,19 @@ def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
         inside = b.sum(axis=1)
         photo = (rmin & (b > 0)).sum(axis=1)
         prof = inside.astype(np.float32)
+        raw_frac = (r & (b > 0)).sum(axis=1) / np.maximum(inside, 1)
+        gap = np.zeros(n, bool)
         for cut in range(int(min_px), n - int(min_px)):
-            if inside[cut] == 0 or photo[cut] > 0.5 * inside[cut]:
-                continue
+            gap[cut] = inside[cut] > 0 and photo[cut] <= 0.5 * inside[cut]
+        for cut in np.flatnonzero(gap):
             pa, pb = prof[:cut], prof[cut:]
             waste = pa.max() * (pa > 0).sum() + pb.max() * (pb > 0).sum() - area
             if best_waste is None or waste < best_waste:
-                best, best_waste = (axis, cut), waste
+                # Cut where the scan looks most like empty lid nearby, rather
+                # than along one photo's light border.
+                near = range(max(0, cut - 6), min(n, cut + 7))
+                frac = [(raw_frac[k], abs(k - cut), k) for k in near if inside[k] > 0]
+                best, best_waste = (axis, min(frac)[2]), waste
     return best
 
 
