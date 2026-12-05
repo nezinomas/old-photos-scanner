@@ -12,7 +12,7 @@ import pytest
 from photoscan.archive import Archive
 from photoscan.detect import extract, find_photos
 from photoscan.pairing import pair
-from photoscan.pipeline import detect_side, plan_pairs, save_batch
+from photoscan.pipeline import Side, detect_side, plan_pairs, save_batch
 
 BED_W, BED_H = 8.5, 11.7
 # (cx, cy, w, h, angle) in inches / degrees
@@ -182,3 +182,25 @@ def test_faint_backs_on_white_lid_are_found_using_fronts():
         fw = sorted((front.regions[fi].width, front.regions[fi].height))
         bw = sorted((back.regions[bi].width, back.regions[bi].height))
         assert abs(fw[1] - bw[1]) / dpi < 0.3
+
+
+def test_front_with_faint_border_found_using_backs():
+    from photoscan.pipeline import refine_fronts
+
+    dpi = 100
+    back = detect_side(make_scan(dpi, (15, 15, 15), back=True), dpi)
+    # Fronts: a dark picture with a wide border almost the colour of the lid.
+    W, H = int(BED_W * dpi), int(11.7 * dpi)
+    scan = np.full((H, W, 3), 243, np.uint8)
+    for r in back.regions:
+        cv2.fillPoly(scan, [np.array(r.corners, np.int32)], (237, 239, 240))
+        x0, y0 = int(r.cx - r.width / 2 + 20), int(r.cy - r.height / 2 + 20)
+        cv2.rectangle(scan, (x0, y0), (x0 + int(r.width) - 40, y0 + int(r.height * 0.6)),
+                      (60, 60, 60), -1)
+    front = Side(scan, dpi, find_photos(scan, dpi, sensitivity=1.0))
+    assert any(abs(sorted((f.width, f.height))[1] - sorted((b.width, b.height))[1]) > 30
+               for f, b in zip(front.regions, back.regions))  # borders lost at first
+    better = refine_fronts(front, back, BED_W, "inplace")
+    for fi, bi, _ in plan_pairs(better, back, BED_W, "inplace"):
+        f, b = better.regions[fi], back.regions[bi]
+        assert abs(sorted((f.width, f.height))[1] - sorted((b.width, b.height))[1]) / dpi < 0.3

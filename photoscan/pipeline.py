@@ -61,6 +61,22 @@ def detect_backs(front: Side, img: np.ndarray, dpi: float, bed_w_in: float, mode
     return best
 
 
+def refine_fronts(front: Side, back: Side, bed_w_in: float, mode: str,
+                  sensitivity: float = 1.5, min_size_in: float = 0.8) -> Side:
+    """The other way round: if a front came out smaller than its back (a white
+    border lost against the white lid), look again more carefully and keep
+    whichever result matches the backs best."""
+    best, best_fit = front, _fit(front, back, bed_w_in, mode)
+    if best_fit < 0.15 * max(1, len(front.regions)):
+        return front
+    for factor in (1.4, 1.8, 2.4):
+        side = detect_side(front.img, front.dpi, sensitivity * factor, min_size_in)
+        fit = _fit(side, back, bed_w_in, mode)
+        if fit < best_fit - 0.05:
+            best, best_fit = side, fit
+    return best
+
+
 def plan_pairs(front: Side, back: Side | None, bed_w_in: float, mode: str):
     if back is None:
         return [(i, None, None) for i in range(len(front.regions))]
