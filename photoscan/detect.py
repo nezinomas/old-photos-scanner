@@ -137,14 +137,67 @@ def find_photos(
         ccx, ccy = corners.mean(axis=0)
         corners = cv2.boxPoints(((ccx, ccy), (width, height), skew))
         corners, skew = _order_corners(corners)
-        regions.append(
-            Region(float(ccx), float(ccy), width, height, float(skew), corners.tolist())
-        )
+        region = Region(float(ccx), float(ccy), width, height, float(skew), corners.tolist())
+        regions.append(trim_to_photo(img, region, bg, thr, dpi))
 
     regions = reading_order(regions, dpi)
     if return_mask:
         return regions, solid
     return regions
+
+
+def _with_size(r: Region, left: float, top: float, right: float, bottom: float) -> Region:
+    """Region shrunk by the given amounts (pixels) on each side of the photo."""
+    w = r.width - left - right
+    h = r.height - top - bottom
+    a = math.radians(r.angle)
+    ux, uy = math.cos(a), math.sin(a)  # photo's x axis on the glass
+    vx, vy = -math.sin(a), math.cos(a)  # photo's y axis
+    dx, dy = (left - right) / 2, (top - bottom) / 2
+    cx = r.cx + ux * dx + vx * dy
+    cy = r.cy + uy * dx + vy * dy
+    corners, skew = _order_corners(cv2.boxPoints(((cx, cy), (w, h), r.angle)))
+    return Region(float(cx), float(cy), float(w), float(h), float(skew), corners.tolist())
+
+
+def trim_to_photo(img: np.ndarray, region: Region, bg_lab: np.ndarray, thr: float,
+                  dpi: float, keep_in: float = 0.01, max_in: float = 0.5) -> Region:
+    """Shave off strips of empty lid along each edge of a detected region.
+
+    Detection works at low resolution and closes small gaps, so a region can
+    carry a few millimetres of lid on some sides. Here each side is moved
+    inwards, at full resolution, while the strip there is (almost) all lid
+    colour."""
+    crop = extract(img, region)
+    if crop.size == 0:
+        return region
+    s = 100.0 / dpi  # check at 100 dpi: fast and still 0.25 mm steps
+    small = cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    photo = np.linalg.norm(lab - bg_lab, axis=2) > thr
+    h, w = photo.shape
+    limit = int(max_in * 100)
+
+    def run(lines) -> int:
+        n = 0
+        for line in lines:
+            if n >= limit or line.mean() > 0.06:
+                break
+            n += 1
+        return n
+
+    top = run(photo[i] for i in range(h))
+    bottom = run(photo[h - 1 - i] for i in range(h))
+    left = run(photo[:, i] for i in range(w))
+    right = run(photo[:, w - 1 - i] for i in range(w))
+    if top + bottom >= h - 2 or left + right >= w - 2:
+        return region
+    keep = keep_in * 100
+    to_px = 1.0 / s
+    shave = [max(0.0, v - keep) * to_px for v in (left, top, right, bottom)]
+    if not any(shave):
+        return region
+    return _with_size(region, *shave)
 
 
 def _fill(mask: np.ndarray) -> float:
