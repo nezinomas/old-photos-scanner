@@ -2,7 +2,7 @@
 
 Only ever writes copies (enhanced/...); the untouched photos and raw scans stay.
 
-Fronts:  dust/spot removal -> light noise reduction -> colour/levels fix
+Fronts:  glints from textured paper -> dust/spot removal -> light noise reduction -> colour/levels fix
          (black & white prints get their yellow/green tint removed) ->
          a little more contrast -> light sharpening -> turn upright by faces.
 Backs:   paper evened out to near white and writing darkened, so faded pencil
@@ -27,6 +27,7 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 @dataclass
 class Options:
+    glare: bool = True
     dust: bool = True
     denoise: bool = True
     color: bool = True
@@ -85,6 +86,26 @@ def remove_dust(img: np.ndarray, dpi: float, strength: float = 1.0) -> tuple[np.
         return img, 0
     spots = cv2.dilate(spots, np.ones((3, 3), np.uint8))
     return cv2.inpaint(img, spots, 3, cv2.INPAINT_TELEA), count
+
+
+# -------------------------------------------------------------- glare ----
+
+def remove_glare(img: np.ndarray, dpi: float, strength: float = 1.0) -> np.ndarray:
+    """Remove the tiny bright glints that textured (pearl, silk, 'dimpled')
+    photo paper throws back at the scanner lamp.
+
+    Glints are thinner than ~0.2 mm; a grey-level opening removes everything
+    that bright and thin, while larger highlights such as the light in an eye
+    survive. Only pixels that the opening made clearly darker are replaced."""
+    k = max(3, int(round(dpi * 0.22 / 25.4)) | 1)
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, se)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    go = cv2.cvtColor(opened, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    w = np.clip((g - go - 6.0 / strength) / 14.0, 0, 1)
+    w = cv2.dilate(w, np.ones((3, 3), np.uint8))  # cover each glint's soft edge too
+    w = cv2.GaussianBlur(w, (0, 0), 0.8)[..., None]
+    return (img * (1 - w) + opened * w).astype(np.uint8)
 
 
 # ------------------------------------------------------------- colour ----
@@ -273,6 +294,9 @@ def text_lines_vertical(img: np.ndarray) -> bool:
 def enhance_front(img: np.ndarray, dpi: float, opt: Options = Options(), detector=None) -> Result:
     r = Result(img)
     s = opt.strength
+    if opt.glare:
+        r.image = remove_glare(r.image, dpi, s)
+        r.steps.append("glare")
     if opt.dust:
         r.image, n = remove_dust(r.image, dpi, s)
         r.steps.append(f"dust:{n}")
