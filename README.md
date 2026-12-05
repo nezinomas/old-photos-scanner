@@ -44,6 +44,43 @@ From a terminal you can also run `scan.bat` with options, for example
 
 Press `q` to stop. Numbering continues next time.
 
+## Touch-up
+
+Every saved photo also gets a touched-up copy in `enhanced\`, with the same
+file name. The untouched photo in `photos\` and the original full scans
+are never changed.
+
+Fronts get, in this order:
+
+1. **Dust and spot removal**: small specks from the glass and small white
+   flecks are filled in. Tears and big scratches are left alone.
+2. **Noise reduction**: a light smoothing of film grain.
+3. **Colour and levels**: faded colour prints get their colour cast reduced.
+   Black-and-white prints lose their yellow or green tint and become neutral
+   grey.
+4. **Contrast**: a mild local contrast boost.
+5. **Sharpening**: light.
+6. **Upright**: if faces are found turned sideways or upside down, the photo is
+   turned so they're upright. The face detection model (about 230 KB) is
+   downloaded once into `models\` the first time.
+
+Backs get dust removal, a strong contrast boost so faded pencil and ink read
+better, and light sharpening. If the lines of writing run up and down, the
+back is turned a quarter turn clockwise. It can't tell left from right
+without reading the text, so a few may end up upside down.
+
+Options (for `scan`, `process` and `enhance`):
+
+- `--strength 0.5` gentler, `--strength 1.5` stronger.
+- `--skip denoise,rotate` leaves out steps. The steps are `dust`, `denoise`,
+  `color`, `contrast`, `sharpen` and `rotate`.
+- `--no-enhance`: no touched-up copies at all.
+
+To redo the copies with other settings, for example all of them a bit
+gentler: `scan.bat enhance --force --strength 0.7`. For only some photos:
+`scan.bat enhance 12 13 --force --skip rotate`. Without `--force` it only
+makes copies that are missing.
+
 ## Where the files go
 
 By default `Pictures\OldPhotosArchive` in your user folder. Change it with
@@ -54,6 +91,8 @@ environment variable.
 OldPhotosArchive\
   photos\0001_front.jpg       straightened photo, JPEG quality 95
   photos\0001_back.jpg
+  enhanced\0001_front.jpg     touched-up copy (see Touch-up)
+  enhanced\0001_back.jpg
   manifest.csv                one row per photo (opens in Excel)
   raw\batch_0001\front.png    the original full scans, never changed
   raw\batch_0001\back.png
@@ -73,6 +112,7 @@ The whole archive folder is ready to copy or sync to the web server later.
 | Command | What it does |
 |---|---|
 | `scan.bat devices` | List the scanners Windows can see |
+| `scan.bat enhance` | Make touched-up copies of scanned photos (see Touch-up) |
 | `scan.bat info` | Show all scanner settings (for troubleshooting) |
 | `scan.bat process front.tif back.tif` | Split and pair scans made with another program (Canon software, etc.). Add `--front-dpi 600 --back-dpi 400` if the files don't record their dpi. Leave out the back file for fronts only. Add `--dry-run DIR` to only make previews. |
 
@@ -105,5 +145,6 @@ The tests use made-up scans and don't need a scanner.
 - `photoscan/wia.py`: talks to the scanner
 - `photoscan/detect.py`: finds and straightens photos
 - `photoscan/pairing.py`: matches fronts with backs
+- `photoscan/enhance.py`: touch-up (dust, colour, contrast, upright)
 - `photoscan/pipeline.py`, `archive.py`: saving files and the manifest
 - `photoscan/cli.py`: the interactive program
