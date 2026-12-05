@@ -1,0 +1,109 @@
+# Old photos scanner
+
+Scans family photos on a flatbed scanner (made for a Canon CanoScan 8800F on
+Windows), a few at a time. It cuts each photo out, straightens it, pairs each
+front with its back, numbers them (`0001_front.jpg`, `0001_back.jpg`, ...) and
+keeps the untouched full scans as originals.
+
+## What you need
+
+- Windows with the scanner working (if Windows' own "Windows Fax and Scan" or
+  the Canon software can scan, this tool can too).
+- Python 3.10 or newer from <https://www.python.org/downloads/>. During setup,
+  tick "Add python.exe to PATH".
+- A sheet of black paper or black card, a bit bigger than the scanner glass.
+  Laying it over the photos makes them easy to find, even photos with white
+  borders. Without it, white borders may get cut off.
+
+## Start
+
+Double-click **`scan.bat`**.
+
+The first start takes a minute or two: it creates a private Python environment
+in `.venv` and installs the packages. Later starts are quick.
+
+From a terminal you can also run `scan.bat` with options, for example
+`scan.bat scan --fronts-only` or `scan.bat --help`.
+
+## How a batch works
+
+1. Lay 3 to 4 photos **face down** on the glass, about 1 cm apart and 1 cm
+   from the edges. Put the black sheet over them and close the lid.
+2. Choose the batch type. Press `t` to switch between:
+   - **with backs**: photos with writing on the back. Backs get scanned too.
+   - **fronts only**: nothing is written on the backs. No back scan.
+3. Press **Enter**. The fronts are scanned at 600 dpi. A preview opens with a
+   red outline and a number on every photo it found. If something is wrong,
+   press `r` to scan again.
+4. For "with backs" batches: turn every photo over **where it lies**, flipping
+   it left to right like a page, so the back faces the glass. Press Enter. The
+   backs are scanned at 400 dpi so the handwriting stays readable. The preview
+   shows the same numbers on the backs. If they don't match up, fix the photos
+   and press `r`.
+5. Press Enter to save. Start the next batch.
+
+Press `q` to stop. Numbering continues next time.
+
+## Where the files go
+
+By default `Pictures\OldPhotosArchive` in your user folder. Change it with
+`scan.bat --archive D:\Photos\Archive`, or set the `PHOTOSCAN_ARCHIVE`
+environment variable.
+
+```
+OldPhotosArchive\
+  photos\0001_front.jpg       straightened photo, JPEG quality 95
+  photos\0001_back.jpg
+  manifest.csv                one row per photo (opens in Excel)
+  raw\batch_0001\front.png    the original full scans, never changed
+  raw\batch_0001\back.png
+  raw\batch_0001\*_preview.jpg
+  raw\batch_0001\batch.json   all details of the batch
+  state.json                  next number to use
+  _current\                   previews of the batch in progress (can be ignored)
+```
+
+`manifest.csv` has empty `year` and `notes` columns you can fill in. The
+`status` column says `ok`, `front only`, `back missing` or `back without front`.
+
+The whole archive folder is ready to copy or sync to the web server later.
+
+## Other commands
+
+| Command | What it does |
+|---|---|
+| `scan.bat devices` | List the scanners Windows can see |
+| `scan.bat info` | Show all scanner settings (for troubleshooting) |
+| `scan.bat process front.tif back.tif` | Split and pair scans made with another program (Canon software, etc.). Add `--front-dpi 600 --back-dpi 400` if the files don't record their dpi. Leave out the back file for fronts only. Add `--dry-run DIR` to only make previews. |
+
+Useful options for `scan`:
+
+- `--front-dpi 600 --back-dpi 400`: scan resolution.
+- `--fronts-only`: start in "fronts only" mode.
+- `--sensitivity 1.5`: if photos are missed. Use `0.7` if dust is picked up.
+- `--format .png` or `.tif`: lossless cut-out photos instead of JPEG.
+- `--flip mirror`: if you turn the whole group over at once instead of each
+  photo where it lies.
+- `--no-preview`: don't open preview pictures.
+
+## If the scanner doesn't work from this tool
+
+The tool uses WIA, the standard Windows scanner interface. If `scan.bat devices`
+finds nothing, scan with the Canon software instead (full glass, colour,
+600 dpi fronts and 400 dpi backs, saved as TIFF or PNG) and run
+`scan.bat process front.tif back.tif` on each pair of scans.
+
+## For developers
+
+```
+.venv\Scripts\python -m pip install pytest
+.venv\Scripts\python -m pytest tests
+```
+
+The tests use made-up scans and don't need a scanner.
+
+- `photoscan/wia.py`: talks to the scanner
+- `photoscan/detect.py`: finds and straightens photos
+- `photoscan/pairing.py`: matches fronts with backs
+- `photoscan/pipeline.py`, `archive.py`: saving files and the manifest
+- `photoscan/cli.py`: the interactive program
