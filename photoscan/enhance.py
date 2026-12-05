@@ -21,6 +21,7 @@ YUNET_URL = (
     "https://github.com/opencv/opencv_zoo/raw/main/models/"
     "face_detection_yunet/face_detection_yunet_2023mar.onnx"
 )
+BUSY_LIMIT = 8  # above this local variation a speck is treated as real detail
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 
@@ -60,12 +61,24 @@ def remove_dust(img: np.ndarray, dpi: float, strength: float = 1.0) -> tuple[np.
     mask = ((bright > thr) | (dark > thr)).astype(np.uint8)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     max_area = _px(dpi, 0.5) ** 2
+    # How busy the picture is around each point, with the specks themselves
+    # smoothed away. Specks on smooth areas (sky, walls, skin, paper) are dust;
+    # in busy areas they are often real detail, like the light in an eye.
+    smooth = cv2.medianBlur(gray, k if k <= 255 else 255)
+    win = _px(dpi, 2.0) | 1
+    mean = cv2.blur(smooth.astype(np.float32), (win, win))
+    sq = cv2.blur(smooth.astype(np.float32) ** 2, (win, win))
+    busy = np.sqrt(np.maximum(sq - mean * mean, 0))
     keep = np.zeros(n, np.uint8)
     for i in range(1, n):
         x, y, w, h, area = stats[i]
         # Small and compact: real detail (eyes, lettering) tends to be larger or linear.
-        if area <= max_area and max(w, h) <= 2 * k:
-            keep[i] = 255
+        if area > max_area or max(w, h) > 2 * k:
+            continue
+        cy, cx = y + h // 2, x + w // 2
+        if busy[cy, cx] > BUSY_LIMIT:
+            continue
+        keep[i] = 255
     spots = keep[labels]
     count = int(np.count_nonzero(keep))
     if count == 0:
