@@ -248,12 +248,34 @@ def _best_cut(blob: np.ndarray, raw: np.ndarray, min_px: float):
     return best
 
 
+def _line_photo(blob: np.ndarray, raw: np.ndarray, axis: int) -> np.ndarray:
+    """Per line across the blob: share that looks like photo."""
+    b = (blob if axis == 0 else blob.T) > 0
+    r = (raw if axis == 0 else raw.T) > 0
+    return (r & b).sum(axis=1) / np.maximum(b.sum(axis=1), 1)
+
+
+def _crisp_gap(blob: np.ndarray, raw: np.ndarray, axis: int, pos: int) -> bool:
+    """The gap at pos is short and both sides are photo right up to it."""
+    frac = _line_photo(blob, raw, axis)
+    n = len(frac)
+    lo = hi = pos
+    while lo > 0 and frac[lo - 1] <= GAP_MAX:
+        lo -= 1
+    while hi < n - 1 and frac[hi + 1] <= GAP_MAX:
+        hi += 1
+    if hi - lo > 12:  # wider than ~6 mm at 50 dpi: not two photos touching
+        return False
+    before = frac[max(0, lo - 3):lo]
+    after = frac[hi + 1:hi + 4]
+    return len(before) > 0 and len(after) > 0 and before.max() >= 0.9 and after.max() >= 0.9
+
+
 def split_touching(solid: np.ndarray, raw: np.ndarray, min_px: float) -> np.ndarray:
     """Separate photos that ended up as one blob because they lay too close.
 
-    A single photo fills its (rotated) rectangle; two photos side by side
-    usually don't (different sizes, offset). Such a blob is cut along a line
-    where the scan shows a gap, if that leaves two well-filled rectangles.
+    A blob is cut along a line where the scan shows a real gap (almost no
+    photo across it), if that leaves two well-filled rectangles.
     A torn corner has no gap, so it isn't mistaken for two photos."""
     out = solid.copy()
     for _ in range(6):  # each round cuts each odd-shaped blob once
@@ -264,12 +286,17 @@ def split_touching(solid: np.ndarray, raw: np.ndarray, min_px: float) -> np.ndar
             if min(w, h) < min_px:
                 continue
             blob = (labels[y:y + h, x:x + w] == i).astype(np.uint8)
-            if _fill(blob) >= 0.9:
-                continue
+            # Two photos of the same width lying end to end make an almost
+            # perfect rectangle, so a well-filled blob may still be two; but
+            # then the gap must be crisp, with photo right up to both sides
+            # (a blank white back can show "gaps" inside itself).
+            crisp_only = _fill(blob) >= 0.9
             cut = _best_cut(blob, raw[y:y + h, x:x + w], min_px)
             if cut is None:
                 continue
             axis, pos = cut
+            if crisp_only and not _crisp_gap(blob, raw[y:y + h, x:x + w], axis, pos):
+                continue
             parts = (blob[:pos], blob[pos:]) if axis == 0 else (blob[:, :pos], blob[:, pos:])
             if min(_fill(p) for p in parts) < 0.8:
                 continue
