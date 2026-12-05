@@ -90,13 +90,22 @@ def remove_dust(img: np.ndarray, dpi: float, strength: float = 1.0) -> tuple[np.
 # ------------------------------------------------------------- colour ----
 
 def is_monochrome(img: np.ndarray) -> bool:
+    """True for black & white prints, even yellowed, toned or stained ones.
+
+    In a black & white print any colour comes from toning or ageing, and it
+    follows brightness (e.g. yellowish highlights, neutral shadows). So colour
+    is compared only between pixels of similar brightness; a colour photo
+    varies a lot there, a monochrome one hardly at all."""
     small = cv2.resize(img, (256, 256), interpolation=cv2.INTER_AREA)
-    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
-    a, b = lab[..., 1] - 128, lab[..., 2] - 128
-    # Spread of hue around the image's average tint; a tinted greyscale print
-    # has one overall tint but almost no variation in colour.
-    spread = np.hypot(a - np.median(a), b - np.median(b))
-    return float(np.percentile(spread, 95)) < 6.0
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32).reshape(-1, 3)
+    l, a, b = lab.T
+    bins = (l // 16).astype(int)
+    ra, rb = np.zeros_like(a), np.zeros_like(b)
+    for k in np.unique(bins):
+        m = bins == k
+        ra[m] = a[m] - np.median(a[m])
+        rb[m] = b[m] - np.median(b[m])
+    return float(np.percentile(np.hypot(ra, rb), 75)) < 5.0
 
 
 def _stretch(ch: np.ndarray, lo_pct: float, hi_pct: float) -> np.ndarray:
