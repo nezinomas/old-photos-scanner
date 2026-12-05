@@ -11,9 +11,8 @@ keeps the untouched full scans as originals.
   the Canon software can scan, this tool can too).
 - Python 3.10 or newer from <https://www.python.org/downloads/>. During setup,
   tick "Add python.exe to PATH".
-- A sheet of black paper or black card, a bit bigger than the scanner glass.
-  Laying it over the photos makes them easy to find, even photos with white
-  borders. Without it, white borders may get cut off.
+- Nothing else: the scanner's own white lid works, white photo borders
+  included.
 
 ## Start
 
@@ -28,7 +27,7 @@ From a terminal you can also run `scan.bat` with options, for example
 ## How a batch works
 
 1. Lay 3 to 4 photos **face down** on the glass, about 1 cm apart and 1 cm
-   from the edges. Put the black sheet over them and close the lid.
+   from the edges, and close the lid.
 2. Choose the batch type. Press `t` to switch between:
    - **with backs**: photos with writing on the back. Backs get scanned too.
    - **fronts only**: nothing is written on the backs. No back scan.
@@ -163,3 +162,7 @@ The tests use made-up scans and don't need a scanner.
 - `photoscan/enhance.py`: touch-up (dust, colour, contrast, upright)
 - `photoscan/pipeline.py`, `archive.py`: saving files and the manifest
 - `photoscan/cli.py`: the interactive program
+
+## License
+
+MIT, see [LICENSE](LICENSE).
