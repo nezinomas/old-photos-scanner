@@ -141,3 +141,22 @@ def test_fronts_only_batch(tmp_path):
     assert not list((tmp_path / "archive" / "photos").glob("*_back.jpg"))
     info = json.loads((tmp_path / "archive" / "raw" / "batch_0001" / "batch.json").read_text("utf-8"))
     assert info["batch_type"] == "fronts only" and info["back"] is None
+
+
+def test_save_batch_makes_enhanced_copies(tmp_path):
+    from photoscan.enhance import Options
+    from photoscan.pipeline import enhance_archive
+
+    fdpi, bdpi = 100, 75
+    arch = Archive(tmp_path / "archive")
+    front = detect_side(make_scan(fdpi, (15, 15, 15)), fdpi)
+    back = detect_side(make_scan(bdpi, (15, 15, 15), back=True, jitter=0.2), bdpi)
+    opt = Options(rotate=False)
+    save_batch(arch, front, back, plan_pairs(front, back, BED_W, "inplace"), BED_W, "inplace",
+               log=lambda *a: None, enhance=opt)
+    enhanced = sorted(p.name for p in arch.enhanced.iterdir())
+    assert len(enhanced) == 8 and enhanced[0] == "0001_back.jpg"
+    info = json.loads((arch.batch_dir(1) / "batch.json").read_text("utf-8"))
+    assert "contrast" in info["photos"][0]["front_enhance"]["steps"]
+    # redo only photo 2
+    assert enhance_archive(arch, opt, force=True, only={"0002"}, log=lambda *a: None) == 2

@@ -5,6 +5,7 @@
     manifest.csv               one row per photo, all batches
     photos/0001_front.jpg      cut out and straightened
     photos/0001_back.jpg
+    enhanced/0001_front.jpg    touched-up copy (contrast, colour, dust, upright)
     raw/batch_0001/front.png   untouched full-bed scans (originals)
     raw/batch_0001/back.png
     raw/batch_0001/front_preview.jpg, back_preview.jpg
@@ -88,6 +89,7 @@ class Archive:
         self.root = Path(root)
         self.photos = self.root / "photos"
         self.raw = self.root / "raw"
+        self.enhanced = self.root / "enhanced"
         self.manifest = self.root / "manifest.csv"
         self.state_file = self.root / "state.json"
         self.photos.mkdir(parents=True, exist_ok=True)

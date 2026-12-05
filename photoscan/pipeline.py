@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
-from .archive import Archive, write_image
+from .archive import Archive, read_image, write_image
+from . import enhance as enh
 from .detect import Region, draw_preview, extract, find_photos
 from .pairing import pair
 
@@ -59,6 +60,7 @@ def save_batch(
     photo_ext: str = ".jpg",
     source: str = "scanner",
     log=print,
+    enhance: "enh.Options | None" = None,
 ) -> list[dict]:
     batch_no = archive.next_batch
     bdir = archive.batch_dir(batch_no)
@@ -86,7 +88,11 @@ def save_batch(
         if fi is not None:
             r = front.regions[fi]
             fname = f"{name}_front{photo_ext}"
-            write_image(archive.photos / fname, extract(front.img, r), front.dpi)
+            crop = extract(front.img, r)
+            write_image(archive.photos / fname, crop, front.dpi)
+            if enhance is not None:
+                meta["front_enhance"] = enhance_one(archive, fname, crop, front.dpi,
+                                                    "front", enhance, log)
             row.update(front=f"photos/{fname}",
                        width_cm=round(r.width / front.dpi * 2.54, 1),
                        height_cm=round(r.height / front.dpi * 2.54, 1),
@@ -95,7 +101,11 @@ def save_batch(
         if bi is not None:
             r = back.regions[bi]
             bname = f"{name}_back{photo_ext}"
-            write_image(archive.photos / bname, extract(back.img, r), back.dpi)
+            crop = extract(back.img, r)
+            write_image(archive.photos / bname, crop, back.dpi)
+            if enhance is not None:
+                meta["back_enhance"] = enhance_one(archive, bname, crop, back.dpi,
+                                                   "back", enhance, log)
             row["back"] = f"photos/{bname}"
             meta["back"] = {"file": bname, "region": r.to_dict()}
             if fi is None:
@@ -133,3 +143,37 @@ def save_batch(
     archive.append_manifest(rows)
     archive.commit_batch(batch_no, len(rows))
     return rows
+
+
+def enhance_one(archive: Archive, name: str, img: np.ndarray, dpi: float, side: str,
+                opt: "enh.Options", log=print) -> dict:
+    """Write a touched-up copy of one photo to enhanced/; return what was done."""
+    if side == "front":
+        res = enh.enhance_front(img, dpi, opt, enh.FaceDetector.get(log) if opt.rotate else None)
+    else:
+        res = enh.enhance_back(img, dpi, opt)
+    write_image(archive.enhanced / name, res.image, dpi)
+    return {"steps": res.steps, "rotation": res.rotation, "monochrome": res.monochrome}
+
+
+def enhance_archive(archive: Archive, opt: "enh.Options", force: bool = False,
+                    only: set[str] | None = None, log=print) -> int:
+    """(Re)make enhanced copies for photos already in the archive."""
+    done = 0
+    for path in sorted(archive.photos.iterdir()):
+        stem = path.stem  # 0001_front
+        if "_" not in stem or path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):
+            continue
+        pid, side = stem.split("_", 1)
+        if only and pid not in only:
+            continue
+        if side not in ("front", "back"):
+            continue
+        out = archive.enhanced / path.name
+        if out.exists() and not force:
+            continue
+        img, dpi = read_image(path)
+        info = enhance_one(archive, path.name, img, dpi or 600.0, side, opt, log)
+        log(f"  {path.name}: {', '.join(info['steps'])}")
+        done += 1
+    return done
