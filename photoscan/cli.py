@@ -424,9 +424,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="file type for cut-out photos (default .jpg, quality 95)")
         enhance_opts(sp)
 
-    def enhance_opts(sp):
+    def enhance_opts(sp, no_enhance_help="don't make touched-up copies in enhanced/"):
         sp.add_argument("--no-enhance", dest="enhance", action="store_false",
-                        help="don't make touched-up copies in enhanced/")
+                        help=no_enhance_help)
         sp.add_argument("--strength", type=float, default=1.0,
                         help="touch-up strength: 0.5 gentler, 1.5 stronger (default 1)")
         sp.add_argument("--skip", metavar="STEPS",
@@ -492,7 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument("--device", help="WIA device id (see 'devices'); default: first scanner")
     fa.add_argument("--no-preview", dest="preview", action="store_false",
                     help="don't open the preview of the faces found")
-    enhance_opts(fa)
+    enhance_opts(fa, "cut the faces from the untouched photo, without touch-up")
     fa.set_defaults(func=cmd_faces)
 
     d = sub.add_parser("devices", help="list scanners")
