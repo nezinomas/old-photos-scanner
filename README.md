@@ -119,6 +119,34 @@ OldPhotosArchive\
 
 The whole archive folder is ready to copy or sync to the web server later.
 
+## Faces only
+
+For other projects that need just the faces, double-click **`faces.bat`**.
+Lay photos face down as usual and press Enter. Each photo is cut out, touched
+up and turned upright, and every face in it is saved as a file of its own.
+A preview sheet of the faces opens; press Enter to save them, `r` to scan
+again or `d` to throw them away. Nothing goes into the family archive and
+the full scans are not kept.
+
+The faces go to `Pictures\Faces` (change with `--out D:\Faces` or the
+`PHOTOSCAN_FACES` environment variable), numbered `0001.jpg`, `0002.jpg`, ...
+on from the highest number already there. `faces.csv` says which photo each
+face came from and where in it.
+
+To take faces from photos already scanned, give the files or folders:
+`faces.bat C:\Users\me\Pictures\OldPhotosArchive\photos`. Add `--cut` if the
+files are whole scanner-bed scans with several photos on each.
+
+Options:
+
+- `--margin 0.6`: room around the face, as a share of the face size. `0.2`
+  is just the face, `1.5` takes in the shoulders.
+- `--min-face-px 80`: smaller faces are skipped (in a 600 dpi scan, 80 px is
+  a face about 3.4 mm wide).
+- `--no-enhance`: cut the faces from the untouched photo. The touch-up
+  options (`--strength`, `--skip`, `--with`) work as above.
+- `--format .png`, `--dpi 600`, `--no-preview` as for `scan`.
+
 ## Other commands
 
 | Command | What it does |
@@ -160,6 +188,7 @@ The tests use made-up scans and don't need a scanner.
 - `photoscan/detect.py`: finds and straightens photos
 - `photoscan/pairing.py`: matches fronts with backs
 - `photoscan/enhance.py`: touch-up (dust, colour, contrast, upright)
+- `photoscan/faces.py`: faces only (finding, cropping, the faces folder)
 - `photoscan/pipeline.py`, `archive.py`: saving files and the manifest
 - `photoscan/cli.py`: the interactive program
 
