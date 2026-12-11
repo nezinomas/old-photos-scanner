@@ -175,6 +175,111 @@ finds nothing, scan with the Canon software instead (full glass, colour,
 600 dpi fronts and 400 dpi backs, saved as TIFF or PNG) and run
 `scan.bat process front.tif back.tif` on each pair of scans.
 
+## All options
+
+`scan.bat` with nothing after it is the same as `scan.bat scan`. `faces.bat`
+is the same as `scan.bat faces`. Any command shows its options with
+`--help`, for example `scan.bat redo --help`.
+
+### For every command of scan.bat
+
+Put it before the command, for example `scan.bat --archive D:\Archive enhance`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--archive FOLDER` | `Pictures\OldPhotosArchive`, or `PHOTOSCAN_ARCHIVE` | The archive folder to scan into and work on (`faces` doesn't use it) |
+
+### Finding photos on a scan
+
+For `scan`, `process`, `redo` and `faces`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--sensitivity N` | 1.5 | Raise (e.g. 2) if photos or white borders are missed or cut off; lower (e.g. 1) if dust is taken for a photo |
+| `--min-size-cm N` | 2 | Ignore anything smaller than this |
+| `--format .jpg\|.png\|.tif` | `.jpg` | File type for the saved photos (or faces). JPEG is quality 95; PNG and TIFF lose nothing |
+
+For `scan`, `process` and `redo` only:
+
+| Option | Default | What it does |
+|---|---|---|
+| `--flip inplace\|mirror` | `inplace` | How photos are turned over for the back scan: each one where it lies (`inplace`) or the whole group at once (`mirror`) |
+
+### Touch-up
+
+For `scan`, `process`, `redo`, `enhance` and `faces`. See Touch-up above for the steps.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--no-enhance` | off | Make no touched-up copies. For `faces`: cut the faces from the untouched photo |
+| `--strength N` | 1 | 0.5 gentler, 1.5 stronger |
+| `--skip STEPS` | none | Leave out steps, comma-separated: `glare`, `dust`, `denoise`, `color`, `contrast`, `sharpen`, `rotate`, `cast` |
+| `--with STEPS` | none | Turn on steps that are off by default: `denoise`, `cast` |
+
+### scan.bat scan (interactive scanning)
+
+| Option | Default | What it does |
+|---|---|---|
+| `--front-dpi N` | 600 | Resolution for fronts |
+| `--back-dpi N` | 400 | Resolution for backs |
+| `--fronts-only` | off | Start in "fronts only" mode (switch any time with `t`) |
+| `--device ID` | first scanner | Which scanner to use (ids from `scan.bat devices`) |
+| `--no-preview` | off | Don't open the preview pictures |
+
+Plus finding photos and touch-up options.
+
+### scan.bat process FRONT [BACK] (scans made with another program)
+
+| Option | Default | What it does |
+|---|---|---|
+| `FRONT` | (required) | The front scan file |
+| `BACK` | none | The back scan file; leave out for fronts only |
+| `--front-dpi N` | from the file | Resolution of the front file, if the file doesn't record it |
+| `--back-dpi N` | from the file | Resolution of the back file, if the file doesn't record it |
+| `--bed-width-cm N` | the scan's width | Only for `--flip mirror` when the scan is not the full width of the glass |
+| `--dry-run FOLDER` | off | Only write previews to FOLDER; nothing is saved to the archive |
+
+Plus finding photos and touch-up options.
+
+### scan.bat enhance [NUMBERS] (touched-up copies)
+
+| Option | Default | What it does |
+|---|---|---|
+| `NUMBERS` | all without a copy | Photo numbers, e.g. `12 13` |
+| `--force` | off | Redo copies that already exist |
+
+Plus touch-up options.
+
+### scan.bat redo BATCHES (cut batches out again)
+
+| Option | Default | What it does |
+|---|---|---|
+| `BATCHES` | (required) | Batch numbers, e.g. `4 7` (see `raw\batch_NNNN`) |
+| `--fewer` | off | Accept fewer photos than before (one had been cut in pieces) and drop the leftover numbers |
+
+Plus finding photos and touch-up options.
+
+### scan.bat devices, scan.bat info
+
+| Option | Default | What it does |
+|---|---|---|
+| `--device ID` | first scanner | `info` only: which scanner to describe |
+
+### faces.bat [FILES] (faces only)
+
+| Option | Default | What it does |
+|---|---|---|
+| `FILES` | scan instead | Photo files or folders to take faces from instead of scanning |
+| `--out FOLDER` | `Pictures\Faces`, or `PHOTOSCAN_FACES` | Where the faces go |
+| `--margin N` | 0.6 | Room around each face, as a share of the face size: 0.2 just the face, 1.5 takes in the shoulders |
+| `--min-face-px N` | 80 | Skip faces narrower than this many pixels (80 px is about 3.4 mm at 600 dpi) |
+| `--dpi N` | 600 | Scan resolution; also used for files that don't record theirs |
+| `--cut` | off | The files are whole scanner-bed scans: cut the photos out first |
+| `--device ID` | first scanner | Which scanner to use |
+| `--no-preview` | off | Don't open the preview sheet of the faces found |
+
+Plus `--sensitivity`, `--min-size-cm`, `--format` and touch-up options.
+
 ## For developers
 
 ```
