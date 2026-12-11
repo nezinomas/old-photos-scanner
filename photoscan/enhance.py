@@ -350,20 +350,28 @@ class FaceDetector:
             cls._failed = True
         return cls._instance
 
-    def faces(self, img: np.ndarray) -> list[float]:
-        """Scores of upright faces found (eyes above mouth)."""
+    def detect(self, img: np.ndarray, max_side: int = 800) -> np.ndarray:
+        """YuNet rows (box, 5 landmarks, score) in `img` pixels; looks at a copy
+        shrunk to `max_side` (larger finds smaller faces but is slower)."""
         h, w = img.shape[:2]
-        s = 800.0 / max(h, w)
+        s = min(1.0, max_side / max(h, w))
         small = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
         self.det.setInputSize((small.shape[1], small.shape[0]))
         _, found = self.det.detect(small)
+        if found is None:
+            return np.zeros((0, 15), np.float32)
+        found = found.copy()
+        found[:, :14] /= s
+        return found
+
+    def faces(self, img: np.ndarray) -> list[float]:
+        """Scores of upright faces found (eyes above mouth)."""
         scores = []
-        if found is not None:
-            for f in found:
-                eye_y = (f[5] + f[7]) / 2
-                mouth_y = (f[11] + f[13]) / 2
-                if eye_y < mouth_y:
-                    scores.append(float(f[14]))
+        for f in self.detect(img):
+            eye_y = (f[5] + f[7]) / 2
+            mouth_y = (f[11] + f[13]) / 2
+            if eye_y < mouth_y:
+                scores.append(float(f[14]))
         return scores
 
 
