@@ -1,14 +1,16 @@
-"""Command line: `python -m photoscan [scan|process|devices|info]`."""
+"""Command line: `python -m photoscan [scan|process|enhance|redo|faces|devices|info]`."""
 from __future__ import annotations
 
 import argparse
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .archive import Archive, default_archive_dir, read_image, write_image
 from . import enhance as enh
+from . import faces as fc
 from .pipeline import (Side, detect_backs, detect_side, enhance_archive, plan_pairs,
                        preview_images, redo_batch, refine_fronts, save_batch)
 
@@ -261,6 +263,130 @@ def cmd_redo(args) -> int:
     return rc
 
 
+def _face_photos(args, detector, opt):
+    """(source, photo label, image, dpi) for each photo in the files given."""
+    from .detect import extract
+    files = []
+    for f in args.files:
+        p = Path(f)
+        if p.is_dir():
+            files += sorted(x for x in p.iterdir()
+                            if x.suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff"))
+        else:
+            files.append(p)
+    for p in files:
+        try:
+            img, dpi = read_image(p)
+        except Exception as e:
+            print(f"  {p.name}: could not read ({e})")
+            continue
+        dpi = dpi or args.dpi
+        if args.cut:
+            side = detect_side(img, dpi, args.sensitivity, args.min_size_cm / 2.54)
+            for i, r in enumerate(side.regions, 1):
+                yield str(p), str(i), fc.prepare(extract(img, r), dpi, detector, opt), dpi
+        else:
+            yield str(p), "", fc.prepare(img, dpi, detector, opt), dpi
+
+
+def _cut_faces(args, photos) -> list:
+    """Faces found in each photo: [(source, photo, image, dpi, faces)]."""
+    found = []
+    for source, photo, img, dpi in photos:
+        faces = fc.find_faces(img, args.detector, args.min_face_px)
+        found.append((source, photo, img, dpi, faces))
+    return found
+
+
+def _save_faces(folder, args, found) -> list:
+    saved = []
+    for source, photo, img, dpi, faces in found:
+        saved += folder.save(img, faces, args.margin, dpi, source, photo)
+    return saved
+
+
+def cmd_faces(args) -> int:
+    """Scan photos (or read files) and keep only the faces, one file each."""
+    folder = fc.FaceFolder(args.out, args.format)
+    print(f"Faces folder: {folder.root}")
+    args.detector = enh.FaceDetector.get()
+    if args.detector is None:
+        print("ERROR: face detection is not available")
+        return 2
+    opt = _enhance_options(args)
+
+    if args.files:
+        n = 0
+        for item in _face_photos(args, args.detector, opt):
+            found = _cut_faces(args, [item])
+            saved = _save_faces(folder, args, found)
+            n += len(saved)
+            label = Path(item[0]).name + (f" photo {item[1]}" if item[1] else "")
+            print(f"  {label}: {len(saved)} face(s)"
+                  + (f" ({saved[0][0]} - {saved[-1][0]})" if saved else ""))
+        print(f"Saved {n} face(s) in {folder.root}")
+        return 0
+
+    from .detect import extract
+    from .wia import Scanner, ScannerError
+    try:
+        scanner = Scanner(args.device)
+    except ScannerError as e:
+        print(f"ERROR: {e}")
+        return 2
+    except Exception as e:
+        print(f"ERROR talking to the scanner: {e}")
+        return 2
+    sheet_path = folder.root / "_preview.jpg"
+
+    def do_scan():
+        print(f"  scanning at {args.dpi} dpi ...", flush=True)
+        t = time.time()
+        try:
+            img = scanner.scan(args.dpi)
+        except Exception as e:
+            print(f"  ERROR: scan failed: {e}")
+            return None
+        print(f"  done in {time.time() - t:.0f}s, finding photos and faces ...", flush=True)
+        side = detect_side(img, args.dpi, args.sensitivity, args.min_size_cm / 2.54)
+        stamp = datetime.now().strftime("scan %Y-%m-%d %H:%M:%S")
+        photos = [(stamp, str(i), fc.prepare(extract(img, r), args.dpi, args.detector, opt), args.dpi)
+                  for i, r in enumerate(side.regions, 1)]
+        return _cut_faces(args, photos)
+
+    while True:
+        print()
+        print("=" * 64)
+        print("Lay photos FACE DOWN on the glass, about 1 cm apart and 1 cm from")
+        print("the edges, and close the lid.")
+        a = _ask("Press Enter to scan, q = quit: ", "q")
+        if a == "q":
+            break
+        found = do_scan()
+        while found is not None:
+            crops = [(f"{photo}.{i}", img[y0:y1, x0:x1])
+                     for _, photo, img, _, faces in found
+                     for i, f in enumerate(faces, 1)
+                     for x0, y0, x1, y1 in [fc.face_box(f, img.shape, args.margin)]]
+            write_image(sheet_path, fc.contact_sheet(crops), quality=85)
+            if args.preview:
+                _open(sheet_path)
+            print(f"  {len(found)} photo(s), {len(crops)} face(s). Preview: {sheet_path}")
+            a = _ask("  Enter = save the faces, r = scan again, d = discard: ", "rd")
+            if a == "r":
+                found = do_scan() or found
+                continue
+            if a == "d":
+                print("  discarded")
+            else:
+                saved = _save_faces(folder, args, found)
+                if saved:
+                    print(f"  saved {saved[0][0]} - {saved[-1][0]}")
+            break
+    print("Bye. The faces are in", folder.root)
+    return 0
+
+
 def cmd_devices(args) -> int:
     from .wia import list_scanners
 
@@ -343,6 +469,32 @@ def build_parser() -> argparse.ArgumentParser:
     common(rd)
     rd.set_defaults(func=cmd_redo)
 
+    fa = sub.add_parser("faces", help="keep only the faces: scan photos (or read files) "
+                                      "and save each face as a file of its own")
+    fa.add_argument("files", nargs="*",
+                    help="photo files or folders to take faces from instead of scanning")
+    fa.add_argument("--out", type=Path, default=fc.default_faces_dir(),
+                    help="folder for the faces (default: %(default)s, or PHOTOSCAN_FACES)")
+    fa.add_argument("--margin", type=float, default=0.6,
+                    help="room around each face, as a share of the face size (default 0.6)")
+    fa.add_argument("--min-face-px", type=float, default=80,
+                    help="skip faces narrower than this many pixels (default 80)")
+    fa.add_argument("--dpi", type=int, default=600,
+                    help="scan resolution; also used for files that record none (default 600)")
+    fa.add_argument("--cut", action="store_true",
+                    help="the files are whole scanner-bed scans: cut the photos out first")
+    fa.add_argument("--sensitivity", type=float, default=1.5,
+                    help="photo edge sensitivity, as for scan (default 1.5)")
+    fa.add_argument("--min-size-cm", type=float, default=2.0,
+                    help="ignore things smaller than this (default 2 cm)")
+    fa.add_argument("--format", choices=[".jpg", ".png", ".tif"], default=".jpg",
+                    help="file type for the faces (default .jpg, quality 95)")
+    fa.add_argument("--device", help="WIA device id (see 'devices'); default: first scanner")
+    fa.add_argument("--no-preview", dest="preview", action="store_false",
+                    help="don't open the preview of the faces found")
+    enhance_opts(fa)
+    fa.set_defaults(func=cmd_faces)
+
     d = sub.add_parser("devices", help="list scanners")
     d.set_defaults(func=cmd_devices)
     i = sub.add_parser("info", help="show scanner properties (troubleshooting)")
@@ -354,7 +506,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not any(a in ("scan", "process", "enhance", "redo", "devices", "info", "-h", "--help") for a in argv):
+    if not any(a in ("scan", "process", "enhance", "redo", "faces", "devices", "info", "-h", "--help") for a in argv):
         i = 0  # put "scan" after the global --archive option, if given
         while i < len(argv) and argv[i].startswith("--archive"):
             i += 1 if "=" in argv[i] else 2
